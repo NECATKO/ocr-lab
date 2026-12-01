@@ -468,3 +468,14 @@ def test_visual_order_matches_bidi_for_rtl_text():
     assert v("عن") == "نع" and v("«هما") == "امه»" and v("[الفرقان:") == ":ناقرفلا]"
     assert v("٧٤].") == ".[٧٤" and v("سنة 1.5") == "1.5 ةنس" and v("قال Hz. Ömer") == "Hz. Ömer لاق"
     assert v("رَجُلٌ") == "ٌلُجَر"          # hareke harfiyle birlikte ters çevrilir; okuyucu geri çevirir
+
+
+def test_pdf_layer_chars_have_line_height_boxes_for_selection(tmp_path):
+    """Gömülü şekilsiz font: her harfin kutusu satır yüksekliğindedir (gömülmezse okuyucunun yerine koyduğu fontta
+    Arapça harflerin yüksekliği sıfırdı; seçim metnin altında ince çizgi görünüyordu)."""
+    src = image_pdf(tmp_path / "kaynak.pdf")
+    out = export_pdf.write_pdf([page(src, block("قال رسول الله Abdullah", BOX))], tmp_path / "cikti.pdf")
+    tp = pdfium.PdfDocument(str(out))[0].get_textpage()
+    heights = [top - bottom for k in range(tp.count_chars()) if not tp.get_text_range(k, 1).isspace()
+               for _, bottom, _, top in [tp.get_charbox(k)]]
+    assert heights and min(heights) > 0.8 * max(heights)

@@ -30,6 +30,9 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) örneğini iz
   Chrome/Edge'de «» ve [] işaretlerini ters, `٤٥ - باب` kısmını `-٤٥باب` kopyalatıyor, üst üste binen kutularda
   kelimeleri yer değiştiriyordu. Yönsüz kelimeler (sayı, tire) satırın yönünü alır. Örnek 12 sayfalık taramada
   pdfium ile doğru kopyalanan Arapça kelime oranı %89,4'ten %99,8'e çıktı.
+- **Aranabilir PDF'te seçim kelimeyi tam kaplar:** metin katmanına şekilsiz bir TrueType font gömülür (Tesseract'ın
+  `pdf.ttf`'inden uyarlandı). Gömülmeyen fontun yerine okuyucu sistem fontu koyuyordu; Arapça harflerin kutusu sıfır
+  yükseklikte kalıyor, seçim metnin altında ince çizgi gibi görünüyor ve satırlar seçimde atlanıyordu.
 - **CJK sızıntısı onarımı:** modelin Türkçe metne yazdığı Çince karakterler (`sev常im`) tesseract'ın aynı yerdeki
   okumasıyla düzeltilir (`sevdiğim`), sarı işaretlenir ve uyarıya yazılır; kanıt kesin değilse dokunulmaz.
 - **ocr-gui yalnız aranabilir PDF yazar:** çıktı seçeneklerinde tek seçenek aranabilir PDF'tir; öteki biçimler

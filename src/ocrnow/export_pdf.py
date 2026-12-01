@@ -10,6 +10,7 @@ pikepdf yoksa (yeni bağımlılık; kurulumu yenilenmemiş eski .venv) modül yi
 """
 from __future__ import annotations
 
+import base64
 import unicodedata
 import zlib
 from contextlib import ExitStack
@@ -38,6 +39,21 @@ TEXT_MIN_CHARS = 10        # kaynak sayfada bu kadar boşluk dışı karakter va
 MAX_CIDS = 65000
 FONT_PREFIX = "OcrNowF"
 A4_PT = (595.0, 842.0)     # boyutu bilinmeyen yer tutucu sayfa
+
+# Şekilsiz TrueType font: tek glifi (GID 1) boş ama sınır kutusu taban çizgisinin 0,2 em altından 0,8 em üstüne
+# uzanır. Tesseract'ın pdf.ttf'inden (Apache-2.0) uyarlandı. Gömülmezse okuyucu yerine sistem fontu koyar: kelime
+# kutuları o fontun rastgele harflerinin yüksekliğini alır, Arapçada sıfır olur ve seçim metnin altında ince çizgi
+# görünür, satırlar seçimde atlanır.
+_GLYPHLESS_TTF = base64.b64decode(
+    "AAEAAAAKAIAAAwAgT1MvMlbeyJQAAAEoAAAAYGNtYXAACgA0AAABkAAAAB5nbHlmFSJBJAAAAbgAAAAYaGVhZAt48WUAAACs"
+    "AAAANmhoZWEMAgQCAAAA5AAAACRobXR4BAAAAAAAAYgAAAAIbG9jYQAMAAAAAAGwAAAABm1heHAABAAFAAABCAAAACBuYW1l"
+    "8usW2gAAAdAAAABLcG9zdAABAAEAAAIcAAAAIAABAAAAAQAAsJRxEF8PPPUEBwgAAAAAAM+a/G4AAAAA1MOn8gAA/mYEAAZm"
+    "AAAAEAACAAAAAAAAAAEAAAZm/mYAAAQAAAAAAAQAAAEAAAAAAAAAAAAAAAAAAAACAAEAAAACAAQAAQAAAAAAAQAAAAAAAAAA"
+    "AAAAAAAAAAAAAwAAAZAABQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAUAAQABAAAAAAAAAAAAAAAAAAAAAAAAAAAAR09PRwBA"
+    "AAAAAAAB//8AAAABAAGAAAAAAAAAAAAAAAAAAAABAAAAAAAABAAAAAAAAAIAAQAAAAAAFAADAAAAAAAUAAYACgAAAAAAAAAA"
+    "AAAAAAAMAAAAAQAA/mYEAAZmAAEAAAEBAAAEAP5mCAAAAAADACoAAAADAAAABQAWAAAAAQAAAAAABQALABYAAwABBAkABQAW"
+    "AAAAVgBlAHIAcwBpAG8AbgAgADEALgAwVmVyc2lvbiAxLjAAAAEAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAA="
+)
 
 # /Rotate → görünen alandan (y yukarı) sayfa uzayına cm; cx0 cy0 cx1 cy1 = etkin CropBox
 _ROTATE_CM = {
@@ -155,15 +171,18 @@ class _HiddenFont:
     def __init__(self, pdf: pikepdf.Pdf):
         self.char_map: dict[str, int] = {}
         self.cmap = pdf.make_stream(b"")
+        font_file = pdf.make_stream(_GLYPHLESS_TTF)
+        font_file.Length1 = len(_GLYPHLESS_TTF)
         descriptor = pdf.make_indirect(Dictionary(
             Type=Name.FontDescriptor, FontName=Name.HiddenUnicode, Flags=4,
             FontBBox=Array([0, -200, GLYPH_WIDTH, 800]), ItalicAngle=0, Ascent=800, Descent=-200,
-            CapHeight=700, StemV=80))
+            CapHeight=700, StemV=80, FontFile2=font_file))
+        self.gid_map = pdf.make_stream(b"")     # her CID → GID 1; kayıtta CID sayısı kadar doldurulur
         cid_font = pdf.make_indirect(Dictionary(
             Type=Name.Font, Subtype=Name.CIDFontType2, BaseFont=Name.HiddenUnicode,
             CIDSystemInfo=Dictionary(Registry=pikepdf.String("Adobe"), Ordering=pikepdf.String("Identity"),
                                      Supplement=0),
-            FontDescriptor=descriptor, DW=GLYPH_WIDTH))
+            FontDescriptor=descriptor, DW=GLYPH_WIDTH, CIDToGIDMap=self.gid_map))
         self.font = pdf.make_indirect(Dictionary(
             Type=Name.Font, Subtype=Name.Type0, BaseFont=Name.HiddenUnicode, Encoding=Name("/Identity-H"),
             DescendantFonts=Array([cid_font]), ToUnicode=self.cmap))
@@ -180,6 +199,7 @@ class _HiddenFont:
 
     def finish(self) -> None:
         self.cmap.write(zlib.compress(_tounicode_cmap(self.char_map)), filter=Name.FlateDecode)
+        self.gid_map.write(zlib.compress(b"\x00\x01" * (len(self.char_map) + 1)), filter=Name.FlateDecode)
 
     def attach(self, page_obj: pikepdf.Dictionary) -> Name:
         """Fontu sayfanın /Resources /Font'una, var olan adlarla çakışmayan bir adla ekler."""
