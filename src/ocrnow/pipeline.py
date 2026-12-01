@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from ocrnow import engines, identity, langdetect, paths
+from ocrnow import cjkfix, engines, identity, ink, langdetect, paths
 from ocrnow.align import apply_line_structure
 from ocrnow.apostrophe import build_word_list, restore
 from ocrnow.engines import DEFAULT_ENGINE, DEFAULT_MODE
@@ -21,7 +21,9 @@ from ocrnow.export_txt import plain_text
 from ocrnow.layout import Mark, Page, parse_output
 from ocrnow.pagenum import infer, read_book_page
 from ocrnow.pages import DEFAULT_DPI, DocJob, InputError, SourceFingerprint, SourcePage, fingerprint_source, render
-from ocrnow.tesslines import assign_lines, parse_tsv, uncovered_text
+from ocrnow.tesslines import (
+    TSV_HEADER, assign_by_script, assign_lines, drop_lines, ink_tsv, parse_tsv, rtl_block, uncovered_text,
+)
 from ocrnow.uncertain import flag_uncertain
 
 TEXT_CATEGORIES = frozenset({"Text", "Title", "Section-header", "List-item", "Footnote"})   # tam işlem
@@ -35,6 +37,7 @@ RECOVERED_WARNING = "model tekrar döngüsüne girdi; sayfa tekrar cezasıyla ye
 SIDE_WARNING = "sayfanın tarafıyla çelişiyor"
 DUPLICATE_WARNING = "aynı sayfa iki kez taranmış olabilir"
 UNEXPECTED_SCRIPT_WARNING = "beklenmedik yazı karakteri (CJK) bulundu"
+CJK_REPAIRED_WARNING = "modelin yazdığı CJK karakteri tesseract okumasıyla düzeltildi"
 MISSING_TEXT_WARNING = "olası eksik metin (tesseract'ın gördüğü satırlar model çıktısında yok)"
 MISSING_LANG_WARNING = "tesseract dil paketi eksik"
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]")
@@ -70,6 +73,7 @@ class RawPage:
     recovered: bool = False   # kesilen ilk okuma tekrar cezasıyla tamamlandı (engines.Recovered)
     lang: str | None = None   # otomatik dilde sayfa için seçilen tesseract dili (ör. "tur+ara")
     missing_langs: tuple[str, ...] = ()   # metinde görülen ama kurulu olmayan tesseract dilleri
+    tsv_rtl: str = ""         # karışık sayfada yalnız sağdan sola dillerle tesseract TSV'si
 
 
 def page_id(src: SourcePage) -> str:
@@ -137,12 +141,74 @@ def ocr_page(img: Path, opts: Options, run: Callable[[Path, str], str], tsv: Cal
         raw = ""
     if not isinstance(raw, str):
         raise ValueError("model yanıtı metin değil")
-    lang, missing = None, ()
+    lang, missing, tsv_rtl = None, (), ""
     if opts.use_tesseract and auto:        # dil, modelin okuduğu metinden seçilir; tesseract ondan sonra okur
         lang, missing = langdetect.detect(_detect_text(raw, opts, size))
-        tsv_text = engines.tesseract_tsv(img, lang=lang)
+        ltr, rtl = langdetect.split_directions(lang)
+        if ltr and rtl:                    # karışık sayfa: her yön ayrı okunur (assign_by_script)
+            tsv_text = engines.tesseract_tsv(img, lang=ltr)
+            tsv_rtl = engines.tesseract_tsv(img, lang=rtl)
+            tsv_rtl = _fill_rtl_gaps(img, raw, opts, size, tsv_text, tsv_rtl)
+        else:
+            tsv_text = engines.tesseract_tsv(img, lang=lang)
     return RawPage(str(raw), tsv_text, size[0], size[1], isinstance(raw, engines.Truncated),
-                   isinstance(raw, engines.Recovered), lang, tuple(missing))
+                   isinstance(raw, engines.Recovered), lang, tuple(missing), tsv_rtl)
+
+
+MIN_GAP_LINE = 0.6   # blok kutusunda okunmamış dikey boşluk bu kadar satır yüksekliğinden büyükse taranır
+NOISE_LINE = 0.5     # sağdan sola blokta bu kadar satır yüksekliğinden alçak tesseract satırı gürültüdür;
+NOISE_WIDTH = 1.5    # en çok iki kelimeli ve bu kadar satır yüksekliğinden dar satır da
+
+
+def _fill_rtl_gaps(img: Path, raw: str, opts: Options, size: tuple[int, int], tsv: str, tsv_rtl: str) -> str:
+    """Sağdan sola okumanın kaçırdığı satırları mürekkepten tamamlar. Tesseract Arapça paragrafın kısa son satırını
+    ya da tek satırlık bloğu çoğu kez bulamaz (bölge olarak yeniden okutmak da güvenilir değil): sağdan sola her model
+    bloğunun kutusunda, bloğa düşen satırların kapsamadığı yeterince yüksek her dikey boşlukta satır ve kelime kutuları
+    mürekkepten (`ink.lines`) çıkarılır ve TSV'ye yer tutucu kelimelerle (`tesslines.PLACEHOLDER`) eklenir. Metin
+    katmanı bu satırlara modelin kelimelerini koyar."""
+    eng = engines.ENGINES[opts.engine]
+    try:
+        blocks, _ = parse_output(raw, eng.modes[opts.mode].layout, size, resize=engines.effective_resize(eng))
+    except Exception:
+        return tsv_rtl
+    rtl_blocks = [b for b in blocks if b.bbox and b.text and b.category in TEXT_CATEGORIES | {"Page-header"}
+                  and rtl_block(b.text)]
+    if not rtl_blocks:
+        return tsv_rtl
+    rtl_lines = parse_tsv(tsv_rtl)
+    have = assign_lines(rtl_blocks, rtl_lines, categories=frozenset(b.category for b in rtl_blocks))
+    # satır yüksekliği sağdan sola bloklara düşen satırlardan: harekeli satır Türkçe satırdan yüksektir (Arapça okuma
+    # Türkçe satırları da kutular); ölçü küçük kalırsa ink.lines bir satırı ikiye böler
+    heights = sorted(tl.box[3] - tl.box[1] for mine in have for tl in mine if len(tl.words) > 2) \
+        or sorted(tl.box[3] - tl.box[1] for mine in have for tl in mine) \
+        or sorted(tl.box[3] - tl.box[1] for tl in parse_tsv(tsv)) or [size[1] // 40]
+    lh = heights[len(heights) // 2]
+    # gürültü: harf kırıntısı ya da hareke kadar alçak satır (okunmamış satırın boşluğunu bölüp taranmasını önler)
+    noise = {tl.box for mine in have for tl in mine if tl.box[3] - tl.box[1] < NOISE_LINE * lh
+             or (len(tl.words) <= 2 and tl.box[2] - tl.box[0] < NOISE_WIDTH * lh)}
+    if noise:
+        tsv_rtl = drop_lines(tsv_rtl, noise)
+        have = [[tl for tl in mine if tl.box not in noise] for mine in have]
+    found: list[tuple[tuple[int, int, int, int], list[tuple[int, int, int, int]]]] = []
+    with Image.open(img) as im:
+        im.load()
+        for block, mine in zip(rtl_blocks, have):
+            x1, y1, x2, y2 = (int(v) for v in block.bbox)
+            gaps, top = [], y1
+            for a, b in sorted((tl.box[1], tl.box[3]) for tl in mine):
+                if a > top:
+                    gaps.append((top, a))
+                top = max(top, b)
+            if y2 > top:
+                gaps.append((top, y2))
+            pad = max(2, lh // 10)
+            for g1, g2 in gaps:
+                if g2 - g1 >= MIN_GAP_LINE * lh:
+                    found += ink.lines(im, (x1 - pad, g1, x2 + pad, g2 + pad), lh)
+    if not found:
+        return tsv_rtl
+    return "\n".join([tsv_rtl.rstrip("\n") or TSV_HEADER, *(ink_tsv(line, words, 900 + k)
+                                                          for k, (line, words) in enumerate(found))])
 
 
 def _detect_text(raw: str, opts: Options, size: tuple[int, int]) -> str:
@@ -153,6 +219,32 @@ def _detect_text(raw: str, opts: Options, size: tuple[int, int]) -> str:
         return "\n".join(plain_text(b) for b in blocks if b.category != "Picture")
     except Exception:
         return raw
+
+
+def _repair_cjk(block, lines) -> str:
+    """Bloğa sızan CJK karakterlerini tesseract'ın aynı yerdeki okumasıyla onarır (cjkfix); onarılan kelimeler sarı
+    işaret alır, biçim işaretleri ve satır aralıkları kaydırılır. Döner: "eski → yeni" listesi (onarım yoksa boş)."""
+    fixes = cjkfix.repairs(block.text, "\n".join(line.text for line in lines))
+    if not fixes:
+        return ""
+    before = block.text
+    block.text, done, move = cjkfix.apply(block.text, fixes)
+    for m in block.marks:
+        m.start, m.end = move(m.start), move(m.end)
+    for ln in block.lines:
+        ln.start, ln.end = move(ln.start), move(ln.end)
+    block.marks = sorted(block.marks + [Mark(a, b, "belirsiz") for a, b in done], key=lambda m: (m.start, m.end))
+    return ", ".join(f"{_word_at(before, s)} → {_word_at(block.text, move(s))}" for s, _, _ in fixes)
+
+
+def _word_at(text: str, i: int) -> str:
+    """i'yi içeren kelime (boşlukla sınırlı)."""
+    i = min(max(i, 0), max(len(text) - 1, 0))
+    while i < len(text) and text[i].isspace():
+        i += 1
+    start = text.rfind(" ", 0, i) + 1
+    end = text.find(" ", i)
+    return text[start:end if end >= 0 else len(text)]
 
 
 def build_page(ocr: RawPage, src: SourcePage, opts: Options, *, words: dict[str, str] | None = None) -> Page:
@@ -175,7 +267,13 @@ def build_page(ocr: RawPage, src: SourcePage, opts: Options, *, words: dict[str,
     if opts.apostrophes and words is None:
         words = _word_list()
     tlines = parse_tsv(ocr.tsv) if opts.use_tesseract and ocr.tsv else []
-    assigned = assign_lines(blocks, tlines, categories=TEXT_CATEGORIES) if opts.use_tesseract else [[] for _ in blocks]
+    rtl_lines = parse_tsv(ocr.tsv_rtl) if opts.use_tesseract and ocr.tsv_rtl else []
+    assigned = (assign_by_script(blocks, tlines, rtl_lines, categories=TEXT_CATEGORIES) if opts.use_tesseract
+                else [[] for _ in blocks])
+    if opts.cjk_check and opts.use_tesseract:
+        for k, block in enumerate(blocks, 1):
+            if block.text and (fixed := _repair_cjk(block, assigned[k - 1])):
+                warnings.append(f"{pid}, blok {k}: {CJK_REPAIRED_WARNING}: {fixed}")
     cjk_chars: list[str] = []
     for k, block in enumerate(blocks, 1):
         if opts.cjk_check and block.category != "Picture" and (text := plain_text(block)):
@@ -211,7 +309,7 @@ def build_page(ocr: RawPage, src: SourcePage, opts: Options, *, words: dict[str,
         warnings.append(f"{pid}: {UNEXPECTED_SCRIPT_WARNING} ({sample}), kontrol edin")
     book_page, side = read_book_page(blocks, size[0]) if opts.detect_pagenum else (None, None)
     return Page(source=str(src.source), index=src.index, width=size[0], height=size[1],
-                engine=opts.engine, mode=opts.mode, blocks=blocks, tess_tsv=ocr.tsv,
+                engine=opts.engine, mode=opts.mode, blocks=blocks, tess_tsv=ocr.tsv, tess_tsv_rtl=ocr.tsv_rtl,
                 book_page=book_page, book_page_side=side, warnings=warnings, needs_review=needs_review,
                 truncated=ocr.truncated)
 
@@ -242,7 +340,7 @@ def _load(path: Path, opts: Options, profile: dict) -> RawPage | None:
         if opts.use_tesseract and not d.get("use_tesseract", True):
             return None
         ocr = RawPage(d["raw"], d["tsv"], d["width"], d["height"], d["truncated"], d.get("recovered", False) is True,
-                      d.get("lang"), tuple(d.get("missing_langs") or ()))
+                      d.get("lang"), tuple(d.get("missing_langs") or ()), d.get("tsv_rtl", ""))
     except (OSError, ValueError, KeyError, TypeError):
         return None
     ok = (isinstance(ocr.raw, str) and isinstance(ocr.tsv, str) and ocr.truncated is False
@@ -270,6 +368,8 @@ def _save(path: Path, ocr: RawPage, opts: Options, profile: dict) -> None:
         record["lang"] = ocr.lang
     if ocr.missing_langs:
         record["missing_langs"] = list(ocr.missing_langs)
+    if ocr.tsv_rtl:
+        record["tsv_rtl"] = ocr.tsv_rtl
     with paths.atomic_output(path) as tmp:
         tmp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
 

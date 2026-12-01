@@ -13,6 +13,7 @@ from __future__ import annotations
 import unicodedata
 import zlib
 from contextlib import ExitStack
+from dataclasses import replace
 from pathlib import Path
 
 import pypdfium2 as pdfium
@@ -296,6 +297,9 @@ def write_pdf(pages: list[Page], out: Path, warnings: list[str] | None = None, *
                 xobj, w_pt, h_pt = _image_xobject(pdf, src)
                 target = _new_page(pdf, w_pt, h_pt, image=xobj)
             lines = layer_lines(page) if layer and page.width > 0 and page.height > 0 else []
+            # NFC: model harekeleri kendi sırasıyla yazar (şedde + ötre); aranan metin standart sıradadır (ötre +
+            # şedde), sıra tutmazsa PDF okuyucu kelimeyi bulamaz
+            lines = [replace(ln, text=unicodedata.normalize("NFC", ln.text)) for ln in lines]
             if lines:
                 name = font.attach(target.obj)
                 # Kaynak akışlarının q/Q'sunun dengeli olduğu varsayılır; katman böylece varsayılan durumla başlar

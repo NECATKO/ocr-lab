@@ -4,6 +4,7 @@ import re
 from dataclasses import dataclass, field
 
 Box = tuple[int, int, int, int]
+_BIDI_MARKS = str.maketrans("", "", "\u200e\u200f\u061c\u202a\u202b\u202c\u202d\u202e")   # görünmez yön işaretleri
 
 
 @dataclass
@@ -27,10 +28,73 @@ def parse_tsv(tsv: str) -> list[TessLine]:
             boxes[key] = (x, y, x + w, y + h)
             words[key] = []
         elif key in words:
-            word = (r.get("text") or "").strip()
+            word = (r.get("text") or "").translate(_BIDI_MARKS).strip()
             if word:
                 words[key].append(((x, y, x + w, y + h), word))
     return [TessLine(boxes[k], " ".join(t for _, t in w), w) for k, w in words.items() if w]
+
+
+PLACEHOLDER = "\ue000"   # mürekkepten bulunan, okunmamış kelime (metni yok; hiçbir harfle eşleşmez)
+TSV_HEADER = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext"
+
+
+def ink_tsv(line: Box, words: list[Box], block_num: int, rtl: bool = True) -> str:
+    """Mürekkepten bulunan satırın TSV satırları (başlıksız): kelimeler okuma sırasıyla, metinleri PLACEHOLDER."""
+    def row(level, word, box, text=""):
+        x1, y1, x2, y2 = box
+        return "\t".join(map(str, (level, 1, block_num, 1, 1, word, x1, y1, x2 - x1, y2 - y1, -1, text)))
+    order = sorted(words, key=lambda b: -b[0] if rtl else b[0])
+    return "\n".join([row(4, 0, line), *(row(5, k, box, PLACEHOLDER) for k, box in enumerate(order, 1))])
+
+
+def drop_lines(tsv: str, boxes: set[Box]) -> str:
+    """TSV'den satır kutusu boxes içinde olan satırları (level 4 ve kelimeleri) çıkarır."""
+    rows = tsv.splitlines()
+    if not rows or not boxes:
+        return tsv
+    gone, keep = set(), [rows[0]]
+    for r in rows[1:]:
+        f = r.split("\t")
+        if len(f) >= 12 and f[0] == "4":
+            x, y, w, h = (int(v) for v in f[6:10])
+            if (x, y, x + w, y + h) in boxes:
+                gone.add(tuple(f[1:5]))
+    for r in rows[1:]:
+        f = r.split("\t")
+        if not (len(f) >= 12 and f[0] in ("4", "5") and tuple(f[1:5]) in gone):
+            keep.append(r)
+    return "\n".join(keep)
+
+
+def is_placeholder(line: "TessLine") -> bool:
+    return bool(line.words) and all(w == PLACEHOLDER for _, w in line.words)
+
+
+def rtl_block(text: str) -> bool:
+    """Blok metninin çoğu sağdan sola harf mi (Arapça/Farsça/İbranice bloğa sağdan sola tesseract okuması düşer)."""
+    import unicodedata
+    rtl = ltr = 0
+    for ch in text:
+        if ch.isalpha():
+            kind = unicodedata.bidirectional(ch)
+            rtl += kind in ("R", "AL")
+            ltr += kind == "L"
+    return rtl > ltr
+
+
+def assign_by_script(blocks, lines: list["TessLine"], rtl_lines: list["TessLine"], *,
+                     categories: frozenset[str] | None = None) -> list[list["TessLine"]]:
+    """assign_lines; ayrıca sağdan sola okuma (rtl_lines) varsa sağdan sola bloklar satırlarını oradan alır.
+
+    Karışık sayfa iki ayrı tesseract okumasıyla okunur: "tur+ara" gibi tek okumada tesseract Arapça satıra Latin
+    harfli uydurma kelimeler karıştırır, kelime sırası ve kutular bozulur."""
+    out = assign_lines(blocks, lines, categories=categories)
+    if rtl_lines:
+        rtl_out = assign_lines(blocks, rtl_lines, categories=categories)
+        for i, b in enumerate(blocks):
+            if b.text and rtl_block(b.text):   # mürekkepten eklenen satırlar TSV'nin sonundadır: yukarıdan aşağı sırala
+                out[i] = sorted(rtl_out[i], key=lambda tl: (tl.box[1] + tl.box[3]) / 2)
+    return out
 
 
 def lines_in(block_bbox, lines: list[TessLine], pad: int = 15) -> list[TessLine]:

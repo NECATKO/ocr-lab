@@ -57,7 +57,8 @@ def test_auto_reads_model_text_first_then_tesseract_with_detected_language(tmp_p
                       {"category": "Text", "bbox": [1, 60, 50, 90], "text": AR}])
     opts = pipeline.Options(engine="dots.mocr", mode="duzen", lang=langdetect.AUTO)
     ocr = pipeline.ocr_page(img, opts, lambda *_: raw)
-    assert asked == ["tur+ara"] and ocr.lang == "tur+ara" and ocr.missing_langs == ()
+    # karışık sayfa: her yön ayrı tesseract okuması (tek "tur+ara" okuması Arapça satıra Latin çöp karıştırır)
+    assert asked == ["tur", "ara"] and ocr.lang == "tur+ara" and ocr.missing_langs == ()
 
 
 def test_missing_language_becomes_page_warning(tmp_path, monkeypatch):

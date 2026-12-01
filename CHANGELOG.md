@@ -16,6 +16,14 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) örneğini iz
   sistemleri ve Latin metnin dili saptanır, tesseract o sayfayı bulunan dillerle okur (ör. Türkçe + Arapça →
   `tur+ara`). Kurulu olmayan gerekli dil sayfa uyarısıyla bildirilir; `kurulum.sh` artık `eng` ve `ara`
   dillerini de kurar. Önceki önbellek (sabit `tur`) yeni kimlikle bir kez yeniden okunur.
+- **Karışık Türkçe/Arapça sayfada daha iyi aranabilir PDF katmanı:** Arapça içeren sayfa tesseract'la iki ayrı
+  okumayla (`tur` ve `ara`) okunur, Arapça bloklar Arapça okumanın kutularını alır (tek `tur+ara` okuması Arapça
+  satıra Latin harfli uydurma kelimeler karıştırıyordu). Hizalama harekesiz yapılır, elif/yâ/tâ merbûta biçimleri
+  aynı sayılır. Tesseract'ın bulamadığı Arapça satırların (kısa son satır, tek satırlık blok) satır ve kelime
+  kutuları mürekkepten çıkarılır (`ink.py`), satır kırılımı da mürekkepten gelir. Satır aralığı bloğun kendi
+  satırlarından ölçülür. Örnek 12 sayfalık taramada kendi kutusuna oturan Arapça kelime oranı %25'ten %92'ye çıktı.
+- **CJK sızıntısı onarımı:** modelin Türkçe metne yazdığı Çince karakterler (`sev常im`) tesseract'ın aynı yerdeki
+  okumasıyla düzeltilir (`sevdiğim`), sarı işaretlenir ve uyarıya yazılır; kanıt kesin değilse dokunulmaz.
 - **ocr-gui yalnız aranabilir PDF yazar:** çıktı seçeneklerinde tek seçenek aranabilir PDF'tir; öteki biçimler
   terminalde `ocr-now -f` ile kullanılmaya devam eder.
 - **Geliştirilmiş Linux ve Windows (WSL2) kurulumu (`kurulum.sh`, `kurulum.bat`, `kurulum.ps1`, `.gitattributes`):**

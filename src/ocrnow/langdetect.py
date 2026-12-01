@@ -13,7 +13,7 @@ from collections import Counter
 from functools import lru_cache
 
 AUTO = "otomatik"
-VERSION = 2                  # algılama kuralı değişince önbellek kimliği de değişsin
+VERSION = 3                  # algılama kuralı değişince önbellek kimliği de değişsin
 MIN_SCRIPT_LETTERS = 15      # bir yazı sisteminin sayılması için gereken harf sayısı (tek tük gürültü sayılmaz)
 MIN_SCRIPT_SHARE = 0.01
 
@@ -130,6 +130,15 @@ def all_installed(available: frozenset[str] | None = None) -> str:
     order = [LATIN_DEFAULT, "eng"] + sorted(available)
     langs = [lang for lang in dict.fromkeys(order) if lang in available]
     return "+".join(langs) or default_lang(available)
+
+
+RTL_LANGS = frozenset({"ara", "fas", "urd", "heb", "yid", "uig", "pus", "snd"})
+
+
+def split_directions(lang: str) -> tuple[str, str]:
+    """"tur+ara" → ("tur", "ara"): soldan sağa ve sağdan sola dillerin ayrı dizileri (biri boş olabilir)."""
+    parts = lang.split("+")
+    return ("+".join(p for p in parts if p not in RTL_LANGS), "+".join(p for p in parts if p in RTL_LANGS))
 
 
 def install_hint(missing: list[str]) -> str:

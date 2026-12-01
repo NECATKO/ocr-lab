@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from ocrnow.align import _align_map
 from ocrnow.export_txt import plain_text
 from ocrnow.layout import Block, Page
-from ocrnow.tesslines import TessLine, assign_lines, parse_tsv
+from ocrnow.tesslines import TessLine, assign_by_script, is_placeholder, parse_tsv
 
 PITCH_PER_HEIGHT = 1.5      # sayfada ardışık satır yoksa satır aralığı ≈ satır kutusu yüksekliği × bu
 MAX_GAP = 3                 # bundan (× satır yüksekliği) büyük üst-üste aralık satır aralığı sayılmaz (sütun/boşluk)
@@ -78,6 +78,17 @@ def _line_metrics(page: Page, assigned: list[list[TessLine]] = ()) -> tuple[floa
     return lh, (statistics.median(gaps) if gaps else lh * PITCH_PER_HEIGHT)
 
 
+def _block_metrics(tlines: list[TessLine], lh: float, pitch: float) -> tuple[float, float]:
+    """Bloğun kendi satırlarından (satır yüksekliği, satır aralığı); ölçülemezse sayfanınki. Harekeli Arapça satırlar
+    sayfadaki Türkçe satırlardan seyrektir: sayfa aralığıyla normal satır geçişi "satır kaçmış" sanılırdı."""
+    boxes = sorted((tl.box for tl in tlines if tl.box[3] > tl.box[1]), key=lambda b: b[1])
+    if len(boxes) < 2:
+        return lh, pitch
+    own_lh = statistics.median(b[3] - b[1] for b in boxes)
+    gaps = [b2[1] - b1[1] for b1, b2 in zip(boxes, boxes[1:]) if 0 < b2[1] - b1[1] <= MAX_GAP * own_lh]
+    return (own_lh, statistics.median(gaps)) if gaps else (lh, pitch)
+
+
 def _split_words(text: str, k: int) -> list[str]:
     """Metni kelime sınırlarından yaklaşık eşit uzunlukta, boş olmayan (en çok) k satıra böler."""
     words = text.split()
@@ -129,7 +140,7 @@ class Word:
     # yalnız grup kelimelerine verilir ve `rows`'ta aranmaz. _word_lines yalnız eşitliğe bakar (aynı satır mı).
     row: int | tuple[str, int]
     # Kelimenin nasıl yerleştiği: "tess" (kendi kutusu) | "ara" | "kenar" (komşusunun yanında) | "okunamayan" (satırı)
-    # | "sentetik". Yerleşime etkisi yoktur; yalnız ölçüm ve hata ayıklama içindir.
+    # | "murekkep" (mürekkepten bulunan kelime kutusu) | "sentetik". Yerleşime etkisi yoktur; yalnız ölçüm ve hata ayıklama içindir.
     how: str
 
 
@@ -147,14 +158,19 @@ def _rtl_text(text: str) -> bool:
 def assigned_lines(page: Page) -> list[list[TessLine]]:
     """Her bloğa atanmış tesseract satırları (kelimeleriyle). Picture ve Table'a satır atanmaz."""
     tlines = parse_tsv(page.tess_tsv) if page.tess_tsv.strip() else []
-    if not tlines:
+    rtl_lines = parse_tsv(page.tess_tsv_rtl) if page.tess_tsv_rtl.strip() else []
+    if not tlines and not rtl_lines:
         return [[] for _ in page.blocks]
-    return assign_lines(page.blocks, tlines, categories=frozenset(b.category for b in page.blocks) - NO_WORDS)
+    return assign_by_script(page.blocks, tlines, rtl_lines,
+                            categories=frozenset(b.category for b in page.blocks) - NO_WORDS)
 
 
 # hizalamada aynı sayılan işaretler (harf harf çevrilir, konumlar kaymaz): tesseract ’ yerine ' okur
 _SAME = str.maketrans({"’": "'", "‘": "'", "`": "'", "´": "'", "“": '"', "”": '"', "„": '"', "«": '"', "»": '"',
-                       "–": "-", "—": "-", "¬": "-"})
+                       "–": "-", "—": "-", "¬": "-",
+                       # Arapça: elif biçimleri, elif maksûre, tâ merbûta ve hemzeli taşıyıcılar tesseract'ta karışır
+                       "أ": "ا", "إ": "ا", "آ": "ا", "ٱ": "ا", "ى": "ي", "ئ": "ي", "ة": "ه", "ؤ": "و", "ک": "ك",
+                       "ی": "ي", "ھ": "ه"})
 
 Flat = list[tuple[int, tuple[int, int, int, int], str]]   # (bloktaki satır sırası, kelime kutusu, kelime)
 
@@ -165,14 +181,22 @@ def _norm(text: str) -> str:
     return "".join(low if len(low := ch.lower()) == 1 else ch for ch in text.translate(_SAME))
 
 
+def _skeleton(text: str) -> tuple[str, list[int]]:
+    """Hizalama iskeleti: birleşen işaretler (Arapça hareke, şedde, sükûn…) ve tatvil atılır; ikinci liste iskeletin
+    her harfinin metindeki konumu. Model harekeleri eksiksiz yazar, tesseract kısmen: harekeli hizalama tutmaz."""
+    keep = [i for i, ch in enumerate(text) if ch != "\u0640" and unicodedata.category(ch) != "Mn"]
+    return "".join(text[i] for i in keep), keep
+
+
 def _owners(text: str, flat: Flat) -> list[dict[int, list[int]] | None]:
     """Metnin her kelimesi için {flat sırası: o tesseract kelimesindeki eşleşen harf sıraları}; eşleşmezse None.
 
-    Blok metni bloğun bütün tesseract kelimeleriyle harf düzeyinde hizalanır. Tesseract'ın kaçırdığı metin hizalamaya
-    eklenti olarak girer; Levenshtein eklentinin yerini umursamadığı için bir tesseract kelimesinin harfleri o
-    eklentiye saçılabilir. Aynen okunan harfleri kendi uzunluğundan geniş bir alana dağılmış ya da yarısından azı
-    aynen okunmuş tesseract kelimesi güvenilmez sayılır, kullanılmaz (`_rematch` kelime düzeyinde yeniden dener).
-    Bir model kelimesi, harflerinin en az yarısı güvenilir kelimelerden aynen geldiyse eşleşmiştir."""
+    Blok metni bloğun bütün tesseract kelimeleriyle harf düzeyinde hizalanır (iki taraf da `_skeleton`: harekesiz).
+    Tesseract'ın kaçırdığı metin hizalamaya eklenti olarak girer; Levenshtein eklentinin yerini umursamadığı için bir
+    tesseract kelimesinin harfleri o eklentiye saçılabilir. Aynen okunan harfleri kendi uzunluğundan geniş bir alana
+    dağılmış ya da yarısından azı aynen okunmuş tesseract kelimesi güvenilmez sayılır, kullanılmaz (`_rematch` kelime
+    düzeyinde yeniden dener). Bir model kelimesi, iskelet harflerinin en az yarısı güvenilir kelimelerden aynen
+    geldiyse eşleşmiştir; harekeler önündeki harfle birlikte sayılmaz."""
     chars, owner = [], []
     for wi, (_, _, w) in enumerate(flat):
         if wi:
@@ -181,24 +205,34 @@ def _owners(text: str, flat: Flat) -> list[dict[int, list[int]] | None]:
         for ci, ch in enumerate(w):
             chars.append(ch)
             owner.append((wi, ci))
-    tess, norm = _norm("".join(chars)), _norm(text)
+    tess_sk, tess_pos = _skeleton("".join(chars))
+    owner = [owner[i] for i in tess_pos]
+    text_sk, text_pos = _skeleton(text)
+    tess, norm = _norm(tess_sk), _norm(text_sk)
     amap, _ = _align_map(tess, norm)
-    hits: dict[int, list[tuple[int, int, bool]]] = {}   # tesseract kelimesi → (metin konumu, harf sırası, aynı mı)
+    sizes: dict[int, int] = {}                          # tesseract kelimesinin iskelet uzunluğu
+    for o in owner:
+        if o is not None:
+            sizes[o[0]] = sizes.get(o[0], 0) + 1
+    hits: dict[int, list[tuple[int, int, bool]]] = {}   # tesseract kelimesi → (iskelet konumu, harf sırası, aynı mı)
     for i, o in enumerate(owner):
         j = amap[i]
-        if o is not None and j < len(text) and not text[j].isspace():
+        if o is not None and j < len(text_sk) and not text_sk[j].isspace():
             hits.setdefault(o[0], []).append((j, o[1], tess[i] == norm[j]))
-    strong: list[tuple[int, int] | None] = [None] * len(text)   # aynı harf
+    strong: list[tuple[int, int] | None] = [None] * len(text)   # aynı harf (metin konumunda)
     weak: list[tuple[int, int] | None] = [None] * len(text)     # başka harf ya da silinmiş tesseract harfi
     for wi, hs in hits.items():
         same = [j for j, _, ok in hs if ok]
-        if 2 * len(same) < len(flat[wi][2]) or max(same) - min(same) >= len(flat[wi][2]) + 1:
+        if not same or 2 * len(same) < sizes[wi] or max(same) - min(same) >= sizes[wi] + 1:
             continue
         for j, ci, ok in hs:
-            (strong if ok else weak)[j] = (wi, ci)
+            (strong if ok else weak)[text_pos[j]] = (wi, ci)
+    base = [False] * len(text)
+    for i in text_pos:
+        base[i] = True
     out = []
     for m in _WORD.finditer(text):
-        span = range(m.start(), m.end())
+        span = [j for j in range(m.start(), m.end()) if base[j]] or list(range(m.start(), m.end()))
         if 2 * sum(strong[j] is not None for j in span) < len(span):
             out.append(None)
             continue
@@ -217,7 +251,8 @@ def _flat_words(tlines: list[TessLine]) -> tuple[Flat, dict[int, bool]]:
     rtl: dict[int, bool] = {}
     for li, tl in enumerate(tlines):
         ws = tl.words
-        rtl[li] = ws[0][0][0] > ws[-1][0][0] if len(ws) > 1 else _rtl_text(tl.text)
+        # tek kelimede yön metinden; mürekkep satırı (yer tutucu) yalnız sağdan sola blokta üretilir
+        rtl[li] = ws[0][0][0] > ws[-1][0][0] if len(ws) > 1 else (_rtl_text(tl.text) or is_placeholder(tl))
         for k, ((x1, y1, x2, y2), w) in enumerate(ws):
             if k + 1 < len(ws):
                 nx1, _, nx2, _ = ws[k + 1][0]
@@ -266,10 +301,10 @@ def _rematch(spans: list[str], owners: list[dict[int, list[int]] | None], flat: 
         if free and g * len(free) <= MAX_REMATCH:
             sim = [[0.0] * len(free) for _ in range(g)]
             for a in range(g):
-                ma = _norm(spans[i + a])
+                ma = _norm(_skeleton(spans[i + a])[0])
                 for b, wi in enumerate(free):
-                    tb = _norm(flat[wi][2])
-                    d = _align_map(tb, ma)[1] / max(len(ma), len(tb))
+                    tb = _norm(_skeleton(flat[wi][2])[0])
+                    d = _align_map(tb, ma)[1] / max(len(ma), len(tb), 1)
                     sim[a][b] = 1 - d if d <= REMATCH_DIST else 0.0
             best = [[0.0] * (len(free) + 1) for _ in range(g + 1)]   # en çok toplam benzerlik (sıralı eşleme)
             for a in range(g - 1, -1, -1):
@@ -336,6 +371,53 @@ def _matched(spans: list[str], owners: list[dict[int, list[int]] | None], flat: 
     return out
 
 
+def _match_boxes(words: list[str], spans: list[tuple[float, float, int]],
+                 rtl: dict[int, bool] | None = None) -> list[tuple[float, float, int]]:
+    """Mürekkep kelime aralıklarını (okuma sırasıyla; x1 < x2, satır) kelimelere dağıtır; döner: kelime başına
+    (x1, x2, satır). Birden çok satırın aralıkları birlikte verilir: satır kırılımı mürekkepten gelir.
+
+    Aralık kelimeden fazlaysa aynı satırdaki komşular arasından en dar boşluklar birleştirilir (bitişmeyen harfler
+    kelimeyi böler). Azsa harf başına en geniş kalan aralığa bir kelime daha verilir (kelime arası boşluk mürekkepte
+    görünmemiş); birden çok kelimeli aralık iskelet harf sayılarına göre, satırın okuma yönünde bölünür (rtl: satır →
+    sağdan sola mı; verilmezse kelimenin yönü: rakam ve tire gibi yönsüz kelimeler soldan sağa sayılırdı)."""
+    spans = [(float(x1), float(x2), row) for x1, x2, row in spans]
+    if not spans or not words:
+        return []
+
+    def gap(i: int) -> float:
+        a, b = spans[i], spans[i + 1]
+        return max(a[0], b[0]) - min(a[1], b[1]) if a[2] == b[2] else float("inf")
+
+    while len(spans) > len(words) and any(gap(i) < float("inf") for i in range(len(spans) - 1)):
+        k = min(range(len(spans) - 1), key=gap)
+        a, b = spans[k], spans[k + 1]
+        spans[k:k + 2] = [(min(a[0], b[0]), max(a[1], b[1]), a[2])]
+    spans = spans[:len(words)]
+    sizes = [max(1, len(_skeleton(w)[0])) for w in words]
+    counts = [1] * len(spans)
+
+    def members() -> list[list[int]]:
+        out, i = [], 0
+        for c in counts:
+            out.append(list(range(i, i + c)))
+            i += c
+        return out
+
+    while sum(counts) < len(words):
+        groups = members()
+        k = max(range(len(spans)), key=lambda g: (spans[g][1] - spans[g][0]) / sum(sizes[i] for i in groups[g]))
+        counts[k] += 1
+    out: list[tuple[float, float, int]] = []
+    for (x1, x2, row), group in zip(spans, members()):
+        total, pos = sum(sizes[i] for i in group), 0
+        for i in group:
+            lo, hi = (x2 - x1) * pos / total, (x2 - x1) * (pos + sizes[i]) / total
+            backward = rtl[row] if rtl is not None and row in rtl else _rtl_text(words[i])
+            out.append((x2 - hi, x2 - lo, row) if backward else (x1 + lo, x1 + hi, row))
+            pos += sizes[i]
+    return out
+
+
 def place_words(block: Block, tlines: list[TessLine], page: Page, lh: float, pitch: float) -> list[Word] | None:
     """Bloğun kelimelerini okuma sırasıyla yerleştirir; hiçbir kelime tesseract'la eşleşmezse None.
 
@@ -354,11 +436,12 @@ def place_words(block: Block, tlines: list[TessLine], page: Page, lh: float, pit
     flat, rtl = _flat_words(tlines)
     owners = _owners(text, flat)
     _rematch(spans, owners, flat)
-    if not any(owners):
-        return None
+    if not any(owners) and not any(is_placeholder(tl) for tl in tlines):
+        return None     # mürekkep satırı varsa bütün metin okunamayan satırlara dağılır (aşağıdaki döngü)
     if _boxed(block) and sum(o is not None for o in owners) < MIN_MATCHED * len(owners):
         return None     # satır kutuları kesin, kelime eşleşmesi zayıf: satır satır yerleşim daha güvenilir
     rows = {li: tl.box for li, tl in enumerate(tlines)}
+    lh, pitch = _block_metrics(tlines, lh, pitch)
     placed = _matched(spans, owners, flat, rows)
     matched_rows = {w.row for w in placed if w is not None}
     widths = [(box[2] - box[0]) / len(w) for _, box, w in flat if box[2] > box[0]]
@@ -384,10 +467,22 @@ def place_words(block: Block, tlines: list[TessLine], page: Page, lh: float, pit
         return out
 
     def unread_rows(group, free):
-        """Tesseract'ın bulup kelimelerini okuyamadığı satırlar: grup bu satırlara bölünür."""
+        """Tesseract'ın bulup kelimelerini okuyamadığı satırlar: grup bu satırlara bölünür. Mürekkepten bulunan
+        satırda (yer tutucu kelimeler) kelime sayısı tutuyorsa her kelime kendi mürekkep kutusuna oturur."""
+        if all(is_placeholder(tlines[li]) for li in free):     # satır kırılımı da mürekkepten
+            spans = _match_boxes(group, [(box[0], box[2], li) for li in free for box, _ in tlines[li].words], rtl)
+            if len(spans) == len(group):
+                return [Word(w, (bx1, float(rows[li][1]), bx2, float(rows[li][3])), li, "murekkep")
+                        for w, (bx1, bx2, li) in zip(group, spans)]
         out = []
         for li, piece in zip(free, _split_words(" ".join(group), len(free))):
             ws = piece.split()
+            if is_placeholder(tlines[li]):
+                _, y1, _, y2 = rows[li]
+                spans = _match_boxes(ws, [(box[0], box[2], li) for box, _ in tlines[li].words], rtl)
+                out += [Word(w, (bx1, float(y1), bx2, float(y2)), li, "murekkep")
+                        for w, (bx1, bx2, _) in zip(ws, spans)]
+                continue
             a, b = _fit(rows[li][0], rows[li][2], (len(piece) + 1) * cw, rtl[li], left, right)
             out += on_row(ws, li, a, b, rtl[li], False, False, "okunamayan")
         return out

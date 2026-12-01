@@ -43,6 +43,7 @@ class Page:
     mode: str
     blocks: list[Block]
     tess_tsv: str = ""
+    tess_tsv_rtl: str = ""  # karışık sayfada yalnız sağdan sola dillerle tesseract okuması (boşsa yok)
     book_page: str | None = None
     book_page_inferred: bool = False
     book_page_side: str | None = None  # "sol" | "orta" | "sag"
