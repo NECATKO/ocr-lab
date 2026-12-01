@@ -64,6 +64,61 @@ def _rtl(text: str) -> bool:
     return False
 
 
+_MIRROR = dict(zip("()[]{}<>«»‹›", ")(][}{><»«›‹"))
+
+
+def _bidi_kind(ch: str) -> str:
+    k = unicodedata.bidirectional(ch)
+    return {"L": "L", "EN": "D", "AN": "D", "R": "R", "AL": "R", "NSM": "M"}.get(k, "N")
+
+
+def visual(text: str) -> str:
+    """Sağdan sola temel yönlü metnin görsel (soldan sağa) sırası, Unicode bidi algoritmasının sade hâli: Latin harf ve
+    rakam dizileri kendi sıralarında kalır, gerisi karakter karakter ters çevrilir, ayna karakterler («, [, ( …)
+    aynalanır. Rakamlar arasındaki tek ayraç (1.5, ٣:٤, 25/3) sayıya katılır; nötrler iki yanı Latin ise Latin'dir."""
+    kinds = [_bidi_kind(c) for c in text]
+    for i, k in enumerate(kinds):           # hareke önceki harfin türünü alır
+        if k == "M":
+            kinds[i] = kinds[i - 1] if i else "R"
+    last, lvl = "R", []
+    for k in kinds:
+        if k in ("L", "R"):
+            last = k
+        lvl.append("L" if k == "L" or (k == "D" and last == "L") else k)   # Latin'den sonraki rakam Latin'dir
+    for i in range(1, len(text) - 1):
+        if (lvl[i] == "N" and lvl[i - 1] == lvl[i + 1] and lvl[i - 1] in ("D", "L")
+                and unicodedata.bidirectional(text[i]) in ("CS", "ES")):
+            lvl[i] = lvl[i - 1]
+
+    def side(i: int, step: int) -> str:
+        while 0 <= i < len(lvl) and lvl[i] == "N":
+            i += step
+        return lvl[i] if 0 <= i < len(lvl) else "R"
+    ltr = [v in ("L", "D") or (v == "N" and side(i - 1, -1) == "L" and side(i + 1, 1) == "L")
+           for i, v in enumerate(lvl)]
+    runs, i = [], 0
+    while i < len(text):
+        j = i
+        while j < len(text) and ltr[j] == ltr[i]:
+            j += 1
+        runs.append(text[i:j] if ltr[i] else "".join(_MIRROR.get(c, c) for c in reversed(text[i:j])))
+        i = j
+    return "".join(reversed(runs))
+
+
+def _written(ln: LayerLine) -> str:
+    """Parçanın akışa yazılacak metni: sağdan sola parça görsel sırada. Soldan sağa satırdaki sağdan sola kelimenin baş
+    ve sonundaki nötr işaretler (parantez, tırnak, boşluk) satırın yönünde, yerinde kalır."""
+    if not (_rtl(ln.text) if ln.rtl is None else ln.rtl):
+        return ln.text
+    if ln.row_rtl is not False:
+        return visual(ln.text)
+    kinds = [_bidi_kind(c) for c in ln.text]
+    a = next((i for i, k in enumerate(kinds) if k != "N"), len(kinds))
+    b = next((i + 1 for i in range(len(kinds) - 1, -1, -1) if kinds[i] != "N"), a)
+    return ln.text[:a] + visual(ln.text[a:b]) + ln.text[b:]
+
+
 def _flate(pdf: pikepdf.Pdf, data: bytes) -> pikepdf.Stream:
     """Kendi akışlarımız sıkıştırılır; kayıt kaynak akışlara dokunmasın diye pikepdf'e sıkıştırma yaptırılmaz."""
     return pdf.make_stream(zlib.compress(data), Filter=Name.FlateDecode)
@@ -184,16 +239,15 @@ def _layer_stream(page: Page, lines: list[LayerLine], page_obj: pikepdf.Dictiona
             continue        # bozuk kutu: genişlik/yükseklik sıfırsa yerleştirilemez
         u1, u2 = x1 * sx, x2 * sx
         yb, yt = hv - y2 * sy, hv - y1 * sy
-        codes = font.encode(ln.text)
+        # Sağdan sola parça görsel sırada yazılır (Word gibi üreticilerin yaptığı): okuyucu bidi ile mantıksal sıraya
+        # çevirir. Mantıksal sıra + negatif Tz pdfium'da «» ve [] işaretlerini ters, sayı ile tireyi karışık kopyalatıyordu.
+        codes = font.encode(_written(ln))
         if not codes:
             continue
         fs = (yt - yb) / LINE_HEIGHT
         tz = 100 * (u2 - u1) / (len(codes) // 4 * GLYPH_WIDTH / 1000 * fs)
-        x = u1
-        if _rtl(ln.text):   # metin mantıksal sırada kalır; negatif Tz ile sağ kenardan sola doğru dizilir (pdfium
-            tz, x = -tz, u2  # çıkarımı böyle doğru sırayı verir; ters çevrilmiş metin Arapçayı ters kopyalatır)
         out.append(f"BT 3 Tr {font_name} {_num(fs)} Tf {_num(tz)} Tz "
-                   f"1 0 0 1 {_num(x)} {_num(yb + BASELINE * fs)} Tm <{codes}> Tj ET")
+                   f"1 0 0 1 {_num(u1)} {_num(yb + BASELINE * fs)} Tm <{codes}> Tj ET")
     if open_block is not None:
         out.append("EMC")
     return ("\n".join(out) + "\n").encode("ascii")

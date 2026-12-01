@@ -177,3 +177,15 @@ def test_pdf_layer_drops_harakat_by_default_so_plain_search_works(tmp_path):
 def test_harakat_option_parsed_by_cli():
     from ocrnow import cli
     assert cli.parse_args(["k.pdf", "--hareke"]).hareke and not cli.parse_args(["k.pdf"]).hareke
+
+
+def test_directionless_words_take_their_rows_direction():
+    """"٨٨" ve "-" kendi başına yönsüzdür; Arapça satırda sağdan sola yazılır, Türkçe satırda soldan sağa."""
+    from ocrnow.pdf_textlayer import Word, _word_lines
+    ar = [Word("٨٨", (600, 0, 700, 40), 0, "tess"), Word("-", (560, 0, 590, 40), 0, "tess"),
+          Word("عن", (450, 0, 550, 40), 0, "tess")]
+    tr = [Word("Sayfa", (100, 100, 200, 140), 1, "tess"), Word("12", (210, 100, 250, 140), 1, "tess")]
+    out = _word_lines(0, ar + tr)
+    pieces = {ln.text.strip(): ln for ln in out if ln.text.strip()}
+    assert pieces["٨٨"].rtl and pieces["-"].rtl and pieces["عن"].rtl
+    assert not pieces["12"].rtl and pieces["12"].row_rtl is False

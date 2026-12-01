@@ -192,7 +192,7 @@ def test_pdf_hyphen_and_rtl_extract(tmp_path):
 
 
 def test_pdf_rtl_line_runs_right_to_left(tmp_path):
-    """Arapça satır mantıksal sırada yazılır ama ilk harf görüntüdeki gibi sağda durur (negatif Tz)."""
+    """Arapça satır görsel sırada yazılır (okuyucu bidi ile çevirir); ilk harf görüntüdeki gibi sağda durur."""
     src = image_pdf(tmp_path / "kaynak.pdf")
     out = export_pdf.write_pdf([page(src, block("بسم الله", BOX))], tmp_path / "cikti.pdf")
     assert extract(out) == ["بسم الله"]
@@ -446,3 +446,25 @@ def test_pdf_narrow_gap_keeps_copy_order(tmp_path):
     p.tess_tsv = "\n".join([TSV_HEAD] + tsv_row(1, 200, 240, [("bir", 100, 160), ("dört", 165, 240)])) + "\n"
     out = export_pdf.write_pdf([p], tmp_path / "cikti.pdf")
     assert extract(out)[0].split() == text.split()
+
+
+def test_pdf_arabic_digits_dashes_and_brackets_copy_in_order(tmp_path):
+    """Sayı, tire, «» ve [] içeren Arapça satır kopyada aynı sırada ve aynalanmadan çıkar (eski negatif Tz yazımı
+    pdfium'da «» ve []'yi ters, "٤٥ -" kısmını "-٤٥" verirdi)."""
+    src = image_pdf(tmp_path / "kaynak.pdf")
+    text = "٨٤ - عن عائشة «هما ريحاني» [الفرقان: ٧٤]."
+    p = page(src, Block("Text", (100, 200, 1000, 240), text, [Line(0, len(text), False)]))
+    words, x = [], 990
+    for w in text.split():
+        words.append((w, x - 20 * len(w), x))
+        x -= 20 * len(w) + 15
+    p.tess_tsv = "\n".join([TSV_HEAD] + tsv_row(1, 200, 240, words)) + "\n"
+    out = export_pdf.write_pdf([p], tmp_path / "cikti.pdf")
+    assert " ".join(extract(out)[0].split()) == text
+
+
+def test_visual_order_matches_bidi_for_rtl_text():
+    v = export_pdf.visual
+    assert v("عن") == "نع" and v("«هما") == "امه»" and v("[الفرقان:") == ":ناقرفلا]"
+    assert v("٧٤].") == ".[٧٤" and v("سنة 1.5") == "1.5 ةنس" and v("قال Hz. Ömer") == "Hz. Ömer لاق"
+    assert v("رَجُلٌ") == "ٌلُجَر"          # hareke harfiyle birlikte ters çevrilir; okuyucu geri çevirir

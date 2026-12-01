@@ -31,6 +31,12 @@ class LayerLine:
     text: str
     box: tuple[float, float, float, float]   # piksel (x1, y1, x2, y2), y aşağı
     block: int                               # sayfadaki blok sırası (ActualText gruplaması için)
+    # Parçanın yazım yönü; None ise metnin ilk güçlü karakterinden. Yönsüz kelimeler (٤٥, -, [٧٤].) satırın yönünü alır:
+    # sağdan sola satırdaki sayı soldan sağa yazılırsa okuyucu onu komşu tire ve kelimeyle karıştırır.
+    rtl: bool | None = None
+    # Satırın yönü (bilinmiyorsa None). Türkçe satırdaki Arapça kelimenin baş/sondaki parantez ve tırnakları satırın
+    # yönünde kalır: "(إن … مجبنة)" ayna çevrilip ters uca geçmez.
+    row_rtl: bool | None = None
 
 
 def _boxed(block: Block) -> bool:
@@ -144,15 +150,20 @@ class Word:
     how: str
 
 
-def _rtl_text(text: str) -> bool:
-    """İlk güçlü karakter Arapça/İbranice mi (Unicode bidi P2)."""
+def _direction(text: str) -> bool | None:
+    """İlk güçlü karakter Arapça/İbranice ise True, Latin ise False, güçlü karakter yoksa None (Unicode bidi P2)."""
     for ch in text:
         kind = unicodedata.bidirectional(ch)
         if kind in ("R", "AL"):
             return True
         if kind == "L":
             return False
-    return False
+    return None
+
+
+def _rtl_text(text: str) -> bool:
+    """İlk güçlü karakter Arapça/İbranice mi (Unicode bidi P2)."""
+    return bool(_direction(text))
 
 
 def assigned_lines(page: Page) -> list[list[TessLine]]:
@@ -572,23 +583,40 @@ def _word_lines(index: int, words: list[Word]) -> list[LayerLine]:
     Kelimenin yönü sonraki kelimenin tarafına uymuyorsa (Türkçe satırdaki Arapça kelime ya da tersi) boşluk kelimeye
     eklenmez, iki kelimenin arasına ayrı bir parça olarak yazılır; yoksa kopyada komşu kelimeye yapışırdı."""
     out = []
+    votes: dict = {}
+    for w in words:
+        if (d := _direction(w.text)) is not None:
+            votes.setdefault(w.row, []).append(d)
+    row_rtl = {row: 2 * sum(v) > len(v) for row, v in votes.items()}
+    row_start = 0
     for k, w in enumerate(words):
+        if k and words[k - 1].row != w.row:
+            row_start = k
         nxt = words[k + 1] if k + 1 < len(words) and words[k + 1].row == w.row else None
         text, (x1, y1, x2, y2) = w.text, w.box
+        d = _direction(text)
+        is_rtl = row_rtl.get(w.row, False) if d is None else d
         x2 = max(x2, x1 + 1)                          # sıfır genişlikli kutu yazıcıda atlanırdı
         space = None
         if nxt is not None:
             right = nxt.box[0] + nxt.box[2] >= x1 + x2   # sonraki kelime sağda
-            if right != _rtl_text(text):
+            if right != is_rtl:
                 text += " "
                 if right:
                     x2 = max(x2, nxt.box[0])
                 else:
                     x1 = min(x1, nxt.box[2])
             else:
-                a, b = (x2, nxt.box[0]) if right else (nxt.box[2], x1)
-                space = (a, max(b, a + 1))
-        out.append(LayerLine(text, (float(x1), float(y1), float(x2), float(y2)), index))
+                # yön değişimi: boşluk satırda o ana dek yazılanların kenarıyla sonraki kelime arasındadır (ters
+                # yöndeki dizinin son kelimesi dizinin öbür ucunda durur, kendi kutusunun yanında değil)
+                done = [u.box for u in words[row_start:k + 1]]
+                if right:
+                    a = min(max(bx[2] for bx in done), nxt.box[0])
+                    space = (a, max(nxt.box[0], a + 1))
+                else:
+                    b = max(min(bx[0] for bx in done), nxt.box[2])
+                    space = (min(nxt.box[2], b - 1), b)
+        out.append(LayerLine(text, (float(x1), float(y1), float(x2), float(y2)), index, is_rtl, row_rtl.get(w.row)))
         if space:
             out.append(LayerLine(" ", (float(space[0]), float(y1), float(space[1]), float(y2)), index))
     return out
