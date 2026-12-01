@@ -157,5 +157,23 @@ def test_pdf_layer_text_is_written_nfc(tmp_path, monkeypatch):
     seen = []
     real = export_pdf._layer_stream
     monkeypatch.setattr(export_pdf, "_layer_stream", lambda pg, lines, *a: seen.extend(lines) or real(pg, lines, *a))
-    export_pdf.write_pdf([page], tmp_path / "k.pdf")
+    export_pdf.write_pdf([page], tmp_path / "k.pdf", harakat=True)
     assert seen and all(ln.text == unicodedata.normalize("NFC", ln.text) for ln in seen)
+    assert "\u064f" in "".join(ln.text for ln in seen)
+
+
+def test_pdf_layer_drops_harakat_by_default_so_plain_search_works(tmp_path):
+    import pypdfium2 as pdfium
+    from ocrnow import export_pdf
+    src = tmp_path / "k.png"
+    Image.new("RGB", (800, 400), "white").save(src)
+    block = Block("Text", (100, 50, 700, 120), "مِنْ خَيْرِ الدُّنْيَا وَالْآخِرَةِ")
+    page = Page(source=str(src), index=1, width=800, height=400, engine="dots.mocr", mode="duzen", blocks=[block])
+    tp = pdfium.PdfDocument(str(export_pdf.write_pdf([page], tmp_path / "k.pdf")))[0].get_textpage()
+    assert tp.search("الدنيا").get_next() is not None and tp.search("والآخرة").get_next() is not None
+    assert export_pdf.strip_harakat("رَسُولُ اللَّهِ ـ") == "رسول الله "
+
+
+def test_harakat_option_parsed_by_cli():
+    from ocrnow import cli
+    assert cli.parse_args(["k.pdf", "--hareke"]).hareke and not cli.parse_args(["k.pdf"]).hareke

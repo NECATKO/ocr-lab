@@ -42,6 +42,11 @@ def test_build_args_defaults(dirs):
                                 "--dpi", "200", "--dil", "otomatik", "--isaretle", "-f", "docx"]
 
 
+def test_build_args_passes_harakat_choice(dirs):
+    assert "--hareke" in build_args(FORM | {"hareke": True})
+    assert "--hareke" not in build_args(FORM)
+
+
 def test_build_args_defaults_to_searchable_pdf_and_auto_language(dirs):
     form = {k: v for k, v in FORM.items() if k != "formatlar"}
     args = build_args(form)

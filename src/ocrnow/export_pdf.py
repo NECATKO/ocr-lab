@@ -267,8 +267,14 @@ def _version_key(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split(".") if part.isdigit())
 
 
+def strip_harakat(text: str) -> str:
+    """Arapça harekeler (fetha, kesra, ötre, tenvin, şedde, sükûn, üstün elif, Kur'an işaretleri) ve tatvil atılır."""
+    return "".join(ch for ch in text if not ("\u064b" <= ch <= "\u065f" or ch in "\u0670\u0640"
+                                             or "\u06d6" <= ch <= "\u06ed" or "\u08d3" <= ch <= "\u08ff"))
+
+
 def write_pdf(pages: list[Page], out: Path, warnings: list[str] | None = None, *,
-              actual_text: bool = False) -> Path:
+              actual_text: bool = False, harakat: bool = False) -> Path:
     """Sayfaları sırayla orijinal görünümüyle yazar; okunan her satır görüntüdeki yerine görünmez metin olarak oturur."""
     if pikepdf is None:
         raise ModuleNotFoundError(_PIKEPDF_ERROR)
@@ -297,9 +303,11 @@ def write_pdf(pages: list[Page], out: Path, warnings: list[str] | None = None, *
                 xobj, w_pt, h_pt = _image_xobject(pdf, src)
                 target = _new_page(pdf, w_pt, h_pt, image=xobj)
             lines = layer_lines(page) if layer and page.width > 0 and page.height > 0 else []
-            # NFC: model harekeleri kendi sırasıyla yazar (şedde + ötre); aranan metin standart sıradadır (ötre +
-            # şedde), sıra tutmazsa PDF okuyucu kelimeyi bulamaz
-            lines = [replace(ln, text=unicodedata.normalize("NFC", ln.text)) for ln in lines]
+            # Varsayılan harekesiz: pdfium tabanlı okuyucular (Chrome, Edge, Android) harekeli metinde harekesiz aramayı
+            # bulamaz, şeddeyi de kendi sırasına çeker. Harekeli katman NFC yazılır (Acrobat'ta standart sıra).
+            lines = [replace(ln, text=unicodedata.normalize("NFC", ln.text) if harakat else strip_harakat(ln.text))
+                     for ln in lines]
+            lines = [ln for ln in lines if ln.text]
             if lines:
                 name = font.attach(target.obj)
                 # Kaynak akışlarının q/Q'sunun dengeli olduğu varsayılır; katman böylece varsayılan durumla başlar

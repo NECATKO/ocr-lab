@@ -216,6 +216,8 @@ textarea.preview {
       </div>
       <div class="checks">
         <label><input type="checkbox" id="f-pdf" checked disabled> Aranabilir PDF (.pdf)</label>
+        <label><input type="checkbox" id="harakat">
+          <span>Arapça harekeleri metin katmanında koru (Chrome/Edge'de harekesiz arama çalışmaz)</span></label>
       </div>
       <details>
         <summary>Gelişmiş ayarlar</summary>
@@ -511,7 +513,7 @@ function renderRecentDocs() {
 
 function formData() {
   return {profil: activeProfile, dosya: selected, sayfalar: $("pages").value, ilk_sayfa: $("first").value,
-          formatlar: ["pdf"], isaretle: false, model: activeModel, okuma: $("mode").value,
+          formatlar: ["pdf"], isaretle: false, hareke: $("harakat").checked, model: activeModel, okuma: $("mode").value,
           kesme: $("apos").checked, dpi: Number($("dpi").value || 200),
           dil: $("lang").value.trim(), kraken_model: $("kraken-model").value};
 }

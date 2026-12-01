@@ -22,6 +22,9 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) örneğini iz
   aynı sayılır. Tesseract'ın bulamadığı Arapça satırların (kısa son satır, tek satırlık blok) satır ve kelime
   kutuları mürekkepten çıkarılır (`ink.py`), satır kırılımı da mürekkepten gelir. Satır aralığı bloğun kendi
   satırlarından ölçülür. Örnek 12 sayfalık taramada kendi kutusuna oturan Arapça kelime oranı %25'ten %92'ye çıktı.
+- **Aranabilir PDF'te Arapça harekesiz aranır (`--hareke` ile harekeli):** metin katmanına Arapça varsayılan olarak
+  harekesiz yazılır; pdfium tabanlı okuyucularda (Chrome, Edge, Android) harekesiz arama harekeli metni bulmuyordu.
+  `--hareke` (arayüzde onay kutusu) harekeleri NFC sırasıyla korur.
 - **CJK sızıntısı onarımı:** modelin Türkçe metne yazdığı Çince karakterler (`sev常im`) tesseract'ın aynı yerdeki
   okumasıyla düzeltilir (`sevdiğim`), sarı işaretlenir ve uyarıya yazılır; kanıt kesin değilse dokunulmaz.
 - **ocr-gui yalnız aranabilir PDF yazar:** çıktı seçeneklerinde tek seçenek aranabilir PDF'tir; öteki biçimler

@@ -193,6 +193,8 @@ def build_args(form: dict) -> list[str]:
     kraken_model = str(form.get("kraken_model") or "").strip()
     if kraken_model:
         args += ["--kraken-model", kraken_model]
+    if form.get("hareke"):
+        args.append("--hareke")
     first = str(form.get("ilk_sayfa") or "").strip()
     if first:
         if not first.isdigit() or int(first) < 1:

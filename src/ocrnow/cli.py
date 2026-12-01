@@ -26,7 +26,8 @@ EXPORTERS: dict[str, Callable[[list[Page], Path, dict], object]] = {
     "md": lambda doc_pages, out, settings: export_md.write_md(doc_pages, out),
     "json": lambda doc_pages, out, settings: export_structured.write_json(doc_pages, out),
     "csv": lambda doc_pages, out, settings: export_structured.write_csv(doc_pages, out),
-    "pdf": lambda doc_pages, out, settings: export_pdf.write_pdf(doc_pages, out, warnings=settings["warnings"]),
+    "pdf": lambda doc_pages, out, settings: export_pdf.write_pdf(doc_pages, out, warnings=settings["warnings"],
+                                                                 harakat=settings.get("harakat", False)),
 }
 PREVIEW_LIMIT = 32_000
 MODE_LABELS = {"duz": "duz — düz metin", "duzen": "duzen — başlık, dipnot ve sütunları ayırarak"}
@@ -88,6 +89,9 @@ def _build_parser() -> argparse.ArgumentParser:
                    help="ayın/hemze (kesme işareti) adımını kapat")
     p.add_argument("--kalin-kalip", default=export_docx.BOLD_DEFAULT, action=_Explicit, metavar="KALIP",
                    help="kalın yazılacak metnin düzenli ifadesi; boş ('') kalın yapmaz (varsayılan: profile göre)")
+    p.add_argument("--hareke", action="store_true",
+                   help="aranabilir PDF'in metin katmanında Arapça harekeleri koru (varsayılan: harekesiz; pdfium "
+                        "tabanlı okuyucular — Chrome, Edge, Android — harekeli metinde harekesiz aramayı bulamaz)")
     p.add_argument("--ilk-sayfa", type=_positive_int, help="ilk sayfanın kitap sayfa numarası")
     p.add_argument("--birlestir", action="store_true", help="bütün girdileri tek belgede birleştir")
     p.add_argument("--dpi", type=_positive_int, default=DEFAULT_DPI, help="PDF görüntüleme çözünürlüğü (varsayılan: %(default)s)")
@@ -386,7 +390,7 @@ def _run(args: argparse.Namespace, ask_start: bool) -> int:
     if highlight is None:
         highlight = _ask_highlight() if interactive and writable and "docx" in formats and prof.highlight else prof.highlight
     settings = {"highlight": highlight, "bold": args.kalin_kalip or None,
-                "flowing": prof.flowing_docx, "rtl": prof.rtl}
+                "flowing": prof.flowing_docx, "rtl": prof.rtl, "harakat": args.hareke}
 
     written: dict[str, list[Path]] = {}
     export_warnings: dict[str, list[str]] = {}
