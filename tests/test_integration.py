@@ -40,7 +40,7 @@ def world(tmp_path, monkeypatch, known_ocr):
     state = types.SimpleNamespace(footers={}, fail=set(), blank=set(), truncated=set(), text={},
                                   starts=0, start_error=None, tsv_calls=0)
 
-    def tsv(img):                     # satır yok: bloklar akan paragraf
+    def tsv(img, lang=None):          # satır yok: bloklar akan paragraf
         state.tsv_calls += 1
         return ""
 
@@ -210,7 +210,7 @@ def test_gui_job_is_partial_and_keeps_downloads(world, tmp_path, monkeypatch, ca
         case = os.environ["OCR_TEST_CASE"]
         engines.server = server
         engines.missing = lambda name: None
-        engines.tesseract_tsv = lambda img: ""
+        engines.tesseract_tsv = lambda img, lang=None: ""
         if case == "word_hatasi":
             export_docx.write_docx = bad_word
         raise SystemExit(cli.main())

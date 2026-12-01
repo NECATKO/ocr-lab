@@ -215,14 +215,7 @@ textarea.preview {
         </div>
       </div>
       <div class="checks">
-        <label><input type="checkbox" id="f-docx" checked> Word belgesi (.docx)</label>
-        <label><input type="checkbox" id="f-md"> Markdown (.md)</label>
-        <label><input type="checkbox" id="f-txt"> Düz metin (.txt)</label>
-        <label><input type="checkbox" id="f-json"> Yapısal JSON (.json)</label>
-        <label><input type="checkbox" id="f-csv"> Tablo / Fatura (.csv)</label>
-        <label><input type="checkbox" id="f-pdf"> Aranabilir PDF (.pdf)</label>
-        <label id="mark-label"><input type="checkbox" id="mark" checked>
-          <span>Şüpheli kelimeleri Word'de <mark>sarıya boya</mark></span></label>
+        <label><input type="checkbox" id="f-pdf" checked disabled> Aranabilir PDF (.pdf)</label>
       </div>
       <details>
         <summary>Gelişmiş ayarlar</summary>
@@ -238,9 +231,9 @@ textarea.preview {
             <small>Varsayılan 200. Daha yükseği yavaşlatır.</small>
           </div>
           <div class="field">
-            <label for="lang">Tesseract dili</label>
-            <input type="text" id="lang" placeholder="tur" autocomplete="off">
-            <small>Ör. tur, tur+eng, eng, ara.</small>
+            <label for="lang">Dil</label>
+            <input type="text" id="lang" placeholder="otomatik" autocomplete="off">
+            <small>otomatik: her sayfada algılanır (ör. Türkçe + Arapça). Sabit dil için: tur, tur+ara, eng.</small>
           </div>
           <div class="field">
             <label for="kraken-model">Kraken HTR modeli (.mlmodel)</label>
@@ -485,13 +478,6 @@ function applyProfile(id) {
   if (!cur) return;
   activeProfile = cur.id;
   activeModel = cur.model;
-  $("f-docx").checked = cur.formatlar.includes("docx");
-  $("f-md").checked = cur.formatlar.includes("md");
-  $("f-txt").checked = cur.formatlar.includes("txt");
-  $("f-json").checked = cur.formatlar.includes("json");
-  $("f-csv").checked = cur.formatlar.includes("csv");
-  $("f-pdf").checked = cur.formatlar.includes("pdf");
-  $("mark").checked = cur.isaretle;
   $("apos").checked = cur.kesme;
   $("first-field").hidden = !cur.sayfa_no;
   if (!cur.sayfa_no) $("first").value = "";
@@ -524,15 +510,8 @@ function renderRecentDocs() {
 }
 
 function formData() {
-  const formats = [];
-  if ($("f-docx").checked) formats.push("docx");
-  if ($("f-md").checked) formats.push("md");
-  if ($("f-txt").checked) formats.push("txt");
-  if ($("f-json").checked) formats.push("json");
-  if ($("f-csv").checked) formats.push("csv");
-  if ($("f-pdf").checked) formats.push("pdf");
   return {profil: activeProfile, dosya: selected, sayfalar: $("pages").value, ilk_sayfa: $("first").value,
-          formatlar: formats, isaretle: $("mark").checked, model: activeModel, okuma: $("mode").value,
+          formatlar: ["pdf"], isaretle: false, model: activeModel, okuma: $("mode").value,
           kesme: $("apos").checked, dpi: Number($("dpi").value || 200),
           dil: $("lang").value.trim(), kraken_model: $("kraken-model").value};
 }

@@ -42,8 +42,13 @@ def tesseract_profile(lang: str | None = None) -> dict:
                 data_dir = m[1]
         except (OSError, subprocess.SubprocessError, IndexError):
             pass
+    from ocrnow import langdetect
     tess_lang = lang or engines.TESS_LANG
-    langs = tess_lang.split("+")
+    if tess_lang == langdetect.AUTO:      # sayfaya göre seçilir: kurulu bütün diller ve algılama kuralı kimliğe girer
+        langs = sorted(langdetect.installed())
+        tess_lang = f"{langdetect.AUTO}/v{langdetect.VERSION}"
+    else:
+        langs = tess_lang.split("+")
     files = {lg: _file_id(Path(data_dir) / f"{lg}.traineddata") if data_dir else None for lg in langs}
     return {"version": version, "language": tess_lang, "data_prefix": prefix,
             "data_files": files, "binary": _file_id(binary)}

@@ -19,7 +19,7 @@ LLAMA = "b11756"
 VLLM = "0.32.0"
 KRAKEN = "7.1.1"
 KRAKEN_DOI = "10.5281/zenodo.10592716"  # CATMuS-Print Large (çok dilli matbu Latin)
-TESSERACT_APT = "sudo apt install -y tesseract-ocr tesseract-ocr-tur"
+TESSERACT_APT = "sudo apt install -y tesseract-ocr tesseract-ocr-tur tesseract-ocr-eng tesseract-ocr-ara"
 PADDLE_REPO = "PaddlePaddle/PaddleOCR-VL-1.6-GGUF"
 # paddleocr-vl sunucusunun beklediği bağlantılar: models/<ad> → HF anlık görüntüsündeki dosya
 PADDLE_LINKS = {"PaddleOCR-VL-1.6.gguf": "PaddleOCR-VL-1.6-GGUF.gguf",

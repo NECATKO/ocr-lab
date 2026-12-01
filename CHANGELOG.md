@@ -12,6 +12,12 @@ Biçim [Keep a Changelog](https://keepachangelog.com/tr-TR/1.1.0/) örneğini iz
   bağlı harici API motoruyla (`-m api`) yapılır.
 
 ### Eklendi
+- **Otomatik ve çoklu dil algılama (`--dil otomatik`, varsayılan):** model sayfayı okuduktan sonra metindeki yazı
+  sistemleri ve Latin metnin dili saptanır, tesseract o sayfayı bulunan dillerle okur (ör. Türkçe + Arapça →
+  `tur+ara`). Kurulu olmayan gerekli dil sayfa uyarısıyla bildirilir; `kurulum.sh` artık `eng` ve `ara`
+  dillerini de kurar. Önceki önbellek (sabit `tur`) yeni kimlikle bir kez yeniden okunur.
+- **ocr-gui yalnız aranabilir PDF yazar:** çıktı seçeneklerinde tek seçenek aranabilir PDF'tir; öteki biçimler
+  terminalde `ocr-now -f` ile kullanılmaya devam eder.
 - **Geliştirilmiş Linux ve Windows (WSL2) kurulumu (`kurulum.sh`, `kurulum.bat`, `kurulum.ps1`, `.gitattributes`):**
   `kurulum.sh` artık `curl`, `tar`, `tesseract` (+ Türkçe `tur` dil paketi) ve `uv` gereksinimlerini denetleyip
   eksikleri (`apt`/`dnf`/`pacman`/`zypper` ve `uv` kurucusu ile) otomatik kurar; NVIDIA GPU/VRAM ve disk alanı

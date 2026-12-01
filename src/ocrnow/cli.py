@@ -10,8 +10,8 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from ocrnow import (
-    engines, export_docx, export_md, export_pdf, export_structured, export_txt, identity, pages, paths, pipeline,
-    profiles, ui,
+    engines, export_docx, export_md, export_pdf, export_structured, export_txt, identity, langdetect, pages, paths,
+    pipeline, profiles, ui,
 )
 from ocrnow.layout import Page
 from ocrnow.pages import DEFAULT_DPI, InputError
@@ -91,7 +91,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--ilk-sayfa", type=_positive_int, help="ilk sayfanın kitap sayfa numarası")
     p.add_argument("--birlestir", action="store_true", help="bütün girdileri tek belgede birleştir")
     p.add_argument("--dpi", type=_positive_int, default=DEFAULT_DPI, help="PDF görüntüleme çözünürlüğü (varsayılan: %(default)s)")
-    p.add_argument("--dil", help="Tesseract dili (ör. tur, tur+eng, eng, ara; varsayılan: TESS_LANG/tur)")
+    p.add_argument("--dil", default=langdetect.AUTO,
+                   help="Tesseract dili: 'otomatik' (varsayılan; her sayfada metinden algılanır, ör. tur+ara) "
+                        "ya da sabit dil (ör. tur, tur+eng, eng, ara)")
     p.add_argument("--kraken-model", dest="kraken_model", metavar="DOSYA",
                    help="Kraken .mlmodel dosyası (models/ içindeki ad ya da tam yol; yazma HTR modelleri için)")
     p.add_argument("--rapor", type=Path, metavar="DOSYA", help="iş sonu özetini JSON olarak bu dosyaya da yaz (ocr-gui için)")

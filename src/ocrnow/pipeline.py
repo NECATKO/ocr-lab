@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from ocrnow import engines, identity, paths
+from ocrnow import engines, identity, langdetect, paths
 from ocrnow.align import apply_line_structure
 from ocrnow.apostrophe import build_word_list, restore
 from ocrnow.engines import DEFAULT_ENGINE, DEFAULT_MODE
@@ -36,6 +36,7 @@ SIDE_WARNING = "sayfanın tarafıyla çelişiyor"
 DUPLICATE_WARNING = "aynı sayfa iki kez taranmış olabilir"
 UNEXPECTED_SCRIPT_WARNING = "beklenmedik yazı karakteri (CJK) bulundu"
 MISSING_TEXT_WARNING = "olası eksik metin (tesseract'ın gördüğü satırlar model çıktısında yok)"
+MISSING_LANG_WARNING = "tesseract dil paketi eksik"
 _CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uac00-\ud7af]")
 _NONSPACE = re.compile(r"\S+")
 CACHE_VERSION = 4   # ham OCR çıktısı ve onu üreten ayarların kimliği
@@ -67,6 +68,8 @@ class RawPage:
     height: int
     truncated: bool = False   # model cevabı uzunluk sınırında kesildi (engines.Truncated)
     recovered: bool = False   # kesilen ilk okuma tekrar cezasıyla tamamlandı (engines.Recovered)
+    lang: str | None = None   # otomatik dilde sayfa için seçilen tesseract dili (ör. "tur+ara")
+    missing_langs: tuple[str, ...] = ()   # metinde görülen ama kurulu olmayan tesseract dilleri
 
 
 def page_id(src: SourcePage) -> str:
@@ -121,7 +124,8 @@ def ocr_page(img: Path, opts: Options, run: Callable[[Path, str], str], tsv: Cal
              size: tuple[int, int] | None = None) -> RawPage:
     """Sayfanın OCR'ı: (gerekirse) tesseract ve model. size=(genişlik, yükseklik); None ise img'den okunur.
     tsv None ise engines.tesseract_tsv (çağrı anında okunur)."""
-    if opts.use_tesseract:
+    auto = opts.lang == langdetect.AUTO and tsv is None
+    if opts.use_tesseract and not auto:
         tsv_text = tsv(img) if tsv is not None else (engines.tesseract_tsv(img, lang=opts.lang) if opts.lang else engines.tesseract_tsv(img))
     else:
         tsv_text = ""
@@ -133,8 +137,22 @@ def ocr_page(img: Path, opts: Options, run: Callable[[Path, str], str], tsv: Cal
         raw = ""
     if not isinstance(raw, str):
         raise ValueError("model yanıtı metin değil")
+    lang, missing = None, ()
+    if opts.use_tesseract and auto:        # dil, modelin okuduğu metinden seçilir; tesseract ondan sonra okur
+        lang, missing = langdetect.detect(_detect_text(raw, opts, size))
+        tsv_text = engines.tesseract_tsv(img, lang=lang)
     return RawPage(str(raw), tsv_text, size[0], size[1], isinstance(raw, engines.Truncated),
-                   isinstance(raw, engines.Recovered))
+                   isinstance(raw, engines.Recovered), lang, tuple(missing))
+
+
+def _detect_text(raw: str, opts: Options, size: tuple[int, int]) -> str:
+    """Dil algılama için modelin düz metni (düzen modunda JSON anahtarları sayılmasın)."""
+    eng = engines.ENGINES[opts.engine]
+    try:
+        blocks, _ = parse_output(raw, eng.modes[opts.mode].layout, size, resize=engines.effective_resize(eng))
+        return "\n".join(plain_text(b) for b in blocks if b.category != "Picture")
+    except Exception:
+        return raw
 
 
 def build_page(ocr: RawPage, src: SourcePage, opts: Options, *, words: dict[str, str] | None = None) -> Page:
@@ -151,6 +169,9 @@ def build_page(ocr: RawPage, src: SourcePage, opts: Options, *, words: dict[str,
         warnings.append(f"{pid}: {TRUNCATED_WARNING}")
     if ocr.recovered:
         warnings.append(f"{pid}: {RECOVERED_WARNING}")
+    if ocr.missing_langs:
+        warnings.append(f"{pid}: {MISSING_LANG_WARNING} ({', '.join(ocr.missing_langs)}); satır yerleşimi zayıf "
+                        f"olabilir. Kurulum: {langdetect.install_hint(list(ocr.missing_langs))}")
     if opts.apostrophes and words is None:
         words = _word_list()
     tlines = parse_tsv(ocr.tsv) if opts.use_tesseract and ocr.tsv else []
@@ -220,7 +241,8 @@ def _load(path: Path, opts: Options, profile: dict) -> RawPage | None:
             return None
         if opts.use_tesseract and not d.get("use_tesseract", True):
             return None
-        ocr = RawPage(d["raw"], d["tsv"], d["width"], d["height"], d["truncated"], d.get("recovered", False) is True)
+        ocr = RawPage(d["raw"], d["tsv"], d["width"], d["height"], d["truncated"], d.get("recovered", False) is True,
+                      d.get("lang"), tuple(d.get("missing_langs") or ()))
     except (OSError, ValueError, KeyError, TypeError):
         return None
     ok = (isinstance(ocr.raw, str) and isinstance(ocr.tsv, str) and ocr.truncated is False
@@ -244,6 +266,10 @@ def _save(path: Path, ocr: RawPage, opts: Options, profile: dict) -> None:
         record["use_tesseract"] = False
     if ocr.recovered:
         record["recovered"] = True
+    if ocr.lang:
+        record["lang"] = ocr.lang
+    if ocr.missing_langs:
+        record["missing_langs"] = list(ocr.missing_langs)
     with paths.atomic_output(path) as tmp:
         tmp.write_text(json.dumps(record, ensure_ascii=False), encoding="utf-8")
 

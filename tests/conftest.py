@@ -7,7 +7,7 @@ from ocrnow import engines, identity, paths
 def known_ocr(monkeypatch):
     monkeypatch.setattr(engines, "served_model", lambda _: None)
     monkeypatch.setattr(identity, "_hf_revision", lambda _: "a" * 40)
-    monkeypatch.setattr(identity, "tesseract_profile", lambda: {"version": "test-5", "language": engines.TESS_LANG})
+    monkeypatch.setattr(identity, "tesseract_profile", lambda lang=None: {"version": "test-5", "language": lang or engines.TESS_LANG})
 
 
 def _kitap_verisi(path) -> str:

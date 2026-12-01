@@ -39,7 +39,13 @@ FORM = {"dosya": "kitap.pdf", "sayfalar": "", "ilk_sayfa": "", "formatlar": ["do
 
 def test_build_args_defaults(dirs):
     assert build_args(FORM) == [str(paths.INPUT / "kitap.pdf"), "-m", "dots.mocr", "-o", "duzen",
-                                "--dpi", "200", "--isaretle", "-f", "docx"]
+                                "--dpi", "200", "--dil", "otomatik", "--isaretle", "-f", "docx"]
+
+
+def test_build_args_defaults_to_searchable_pdf_and_auto_language(dirs):
+    form = {k: v for k, v in FORM.items() if k != "formatlar"}
+    args = build_args(form)
+    assert args[args.index("--dil") + 1] == "otomatik" and args[-2:] == ["-f", "pdf"]
 
 
 def test_build_args_all_options(dirs):
@@ -58,7 +64,6 @@ def test_build_args_all_options(dirs):
     ({"sayfalar": "abc"}, "(?i)sayfa"),
     ({"ilk_sayfa": "0"}, "İlk sayfa"),
     ({"ilk_sayfa": "x"}, "İlk sayfa"),
-    ({"formatlar": []}, "biçim"),
     ({"formatlar": ["rtf"]}, "biçim"),
     ({"model": "yok"}, "model"),
     ({"model": "glm-ocr", "okuma": "duzen"}, "okuma"),

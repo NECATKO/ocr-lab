@@ -18,12 +18,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 
-from ocrnow import engines, pages, paths, profiles
+from ocrnow import engines, langdetect, pages, paths, profiles
 from ocrnow.cli import EXPORTERS
 from ocrnow.gui.job import Job
 from ocrnow.pages import DEFAULT_DPI, InputError
 
 INPUT_EXTS = {".pdf"} | pages.IMAGE_EXTS
+GUI_FORMATS = ("pdf",)   # arayüzün tek çıktı biçimi: aranabilir PDF (öteki biçimler ocr-now -f ile)
 MAX_UPLOAD = 1024 ** 3          # 1 GB
 UPLOAD_CHUNK = 64 * 1024        # 64 KiB akış parçası
 DPI_RANGE = (72, 600)
@@ -187,9 +188,8 @@ def build_args(form: dict) -> list[str]:
     if not DPI_RANGE[0] <= dpi <= DPI_RANGE[1]:
         raise FormError(f"DPI {DPI_RANGE[0]}–{DPI_RANGE[1]} arasında olmalı")
     args += ["--dpi", str(dpi)]
-    lang = str(form.get("dil") or "").strip()
-    if lang:
-        args += ["--dil", lang]
+    lang = str(form.get("dil") or "").strip() or langdetect.AUTO
+    args += ["--dil", lang]
     kraken_model = str(form.get("kraken_model") or "").strip()
     if kraken_model:
         args += ["--kraken-model", kraken_model]
@@ -204,9 +204,9 @@ def build_args(form: dict) -> list[str]:
         args.append("--kesme")
     elif not kesme and prof.apostrophes:
         args.append("--kesme-yok")
-    formats = form.get("formatlar") or []
-    if not formats or any(f not in EXPORTERS for f in formats):
-        raise FormError("En az bir çıktı biçimi seçin (Word, Markdown ya da metin)")
+    formats = form.get("formatlar") or list(GUI_FORMATS)
+    if any(f not in EXPORTERS for f in formats):
+        raise FormError(f"Bilinmeyen çıktı biçimi (olanlar: {', '.join(EXPORTERS)})")
     return args + ["-f", *dict.fromkeys(formats)]
 
 
@@ -252,8 +252,8 @@ class App:
                 "kraken_modelleri": k_models, "son_belgeler": recent_documents(),
                 "is": self.job.snapshot() if self.job else None,
                 "varsayilan": {"profil": profiles.DEFAULT_PROFILE, "model": engines.DEFAULT_ENGINE,
-                               "okuma": engines.DEFAULT_MODE, "dpi": DEFAULT_DPI, "dil": engines.TESS_LANG,
-                               "formatlar": ["docx"], "isaretle": True, "kesme": True}}
+                               "okuma": engines.DEFAULT_MODE, "dpi": DEFAULT_DPI, "dil": langdetect.AUTO,
+                               "formatlar": list(GUI_FORMATS), "isaretle": True, "kesme": True}}
 
     def start(self, form: dict) -> Job:
         args = build_args(form)

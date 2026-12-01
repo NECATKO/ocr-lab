@@ -225,14 +225,20 @@ def _tesseract_env() -> dict[str, str]:
     return env
 
 
+def _tess_lang(lang: str | None) -> str:
+    """`otomatik` metin ipucu olmadan istenirse kurulu bütün diller (Türkçe başta)."""
+    from ocrnow import langdetect
+    return langdetect.all_installed() if lang == langdetect.AUTO else (lang or TESS_LANG)
+
+
 def _tesseract_text(img: Path, lang: str | None = None) -> str:
-    return subprocess.run(["tesseract", str(img), "stdout", "-l", lang or TESS_LANG],
+    return subprocess.run(["tesseract", str(img), "stdout", "-l", _tess_lang(lang)],
                           capture_output=True, text=True, check=True, env=_tesseract_env()).stdout
 
 
 def tesseract_tsv(img: Path, lang: str | None = None) -> str:
     """Kelime kutularıyla birlikte tesseract TSV çıktısı (satır yapısı buradan gelir)."""
-    return subprocess.run(["tesseract", str(img), "stdout", "-l", lang or TESS_LANG, "tsv"],
+    return subprocess.run(["tesseract", str(img), "stdout", "-l", _tess_lang(lang), "tsv"],
                           capture_output=True, text=True, check=True, env=_tesseract_env()).stdout
 
 

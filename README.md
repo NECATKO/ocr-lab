@@ -67,8 +67,10 @@ bir pencere belirir. Arayüzde sırasıyla:
 
 1. **Tarama:** PDF'i sürükleyip bırakın ya da `input/`'taki taramalardan birini seçin. Eklenen dosya `input/`'a
    kopyalanır; aynı dosya yeniden eklenirse kopyası çıkmaz, önbellek geçerli kalır.
-2. **Ayarlar:** sayfalar, ilk sayfanın kitap numarası, Word/metin, sarı işaretleme, önerilen model ve okuma modu.
-   **Gelişmiş ayarlar** terminaldeki tüm OCR motorlarını, ayın/hemze ve DPI seçeneklerini gösterir.
+2. **Ayarlar:** sayfalar, ilk sayfanın kitap numarası, önerilen model ve okuma modu. Arayüzün tek çıktısı
+   **aranabilir PDF**'tir (Word, metin ve öteki biçimler terminalde `ocr-now -f` ile yazılır). Dil her sayfada
+   otomatik algılanır. **Gelişmiş ayarlar** terminaldeki tüm OCR motorlarını, ayın/hemze, DPI ve sabit dil
+   seçeneklerini gösterir.
    Model değişince yalnızca desteklediği modlar görünür. Varsayılanlar `ocr-now`'ınkilerle aynıdır.
 3. **Okumayı başlat:** her sayfa bir kutucukla gösterilir, geçen ve kalan süre yazılır. Model açılışı (birkaç
    dakika) kalan süre hesabına katılmaz. Sekme kapatılsa da okuma sürer; yeniden açınca kaldığı yerden görünür.
@@ -110,7 +112,7 @@ yoksa soru sorulmaz: `docx` yazılır, işaretleme açık olur.
 | `-f`, `--format` | `docx`, `txt`, `md`, `json`, `csv`, `pdf` ya da birkaçı. `pdf`, **aranabilir PDF**'tir: orijinal (CamScanner) sayfa olduğu gibi kalır, okunan metin üstüne görünmez katman olarak eklenir; her kelime tesseract'ın bulduğu kelime kutusuna oturur. Satır sonunda tireyle bölünen kelime aramada ve kopyalamada bütün gelir. Çok satırlı kopya okuyucuya göre satır satır gelir. Arapça/Osmanlıca satırlar mantıksal sırayla yazılır; Türkçe satırın içine karışan rakam ya da Arapça kelime pdfium tabanlı okuyucularda (Chrome, Android) ters kopyalanabilir |
 | `--isaretle` / `--isaretleme` | Şüpheli kelimeleri sarı işaretle / işaretleme |
 | `--kesme` / `--kesme-yok` | Ayın/hemze geri getirme adımını açar / kapatır |
-| `--dil KOD` | Tesseract dili (ör. `tur`, `tur+eng`, `eng`, `ara`) |
+| `--dil KOD` | Tesseract dili. Varsayılan `otomatik`: model sayfayı okuduktan sonra metindeki yazı sistemleri (Latin, Arap, Kiril, Yunan, İbrani) ve Latin metnin dili (Türkçe, İngilizce, Almanca, Fransızca, İtalyanca, İspanyolca, Latince) saptanır; tesseract o sayfayı bulunan dillerle okur (ör. Türkçe gövde + Arapça hadis → `tur+ara`). Gerekli dil kurulu değilse sayfaya uyarı ve kurulum komutu yazılır. Sabit dil için: `tur`, `tur+eng`, `eng`, `ara` |
 | `--kraken-model DOSYA` | Kraken için `models/` içindeki `.mlmodel` dosyası (Arapça/Osmanlıca HTR ağırlıkları dahil) |
 | `--kalin-kalip KALIP` | Kalın yazılacak nüsha işaretinin düzenli ifadesi. Varsayılan `\[\d+[ab] [^\]]*\]`, ör. `[106b sayfanın sağ yanı]`. `''` verilirse hiçbir şey kalın yapılmaz |
 | `--ilk-sayfa N` | İlk seçilen sayfanın kitaptaki numarası. Okunamayan numaralar buradan sayılır |

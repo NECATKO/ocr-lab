@@ -114,10 +114,12 @@ add_user_bins_to_path() {
     export PATH
 }
 
-has_tesseract_tur() {
+has_tesseract_lang() {
     command -v tesseract >/dev/null 2>&1 || return 1
-    tesseract --list-langs 2>/dev/null | tr -d '\r' | grep -qx 'tur'
+    tesseract --list-langs 2>/dev/null | tr -d '\r' | grep -qx "$1"
 }
+
+has_tesseract_tur() { has_tesseract_lang tur; }
 
 detect_gpu() {
     GPU_NAME=""
@@ -199,14 +201,18 @@ detect_pkg_mgr() {
 }
 
 install_system_reqs() {
-    local need_curl=0 need_tar=0 need_tess=0 need_tur=0
+    # Otomatik dil algılama (--dil otomatik) için Türkçe, İngilizce ve Arapça tesseract dilleri kurulur.
+    local need_curl=0 need_tar=0 need_tess=0 need_tur=0 need_eng=0 need_ara=0
     command -v curl >/dev/null 2>&1 || need_curl=1
     command -v tar >/dev/null 2>&1 || need_tar=1
     command -v tesseract >/dev/null 2>&1 || need_tess=1
     has_tesseract_tur || need_tur=1
+    has_tesseract_lang eng || need_eng=1
+    has_tesseract_lang ara || need_ara=1
 
-    if [[ $need_curl -eq 0 && $need_tar -eq 0 && $need_tess -eq 0 && $need_tur -eq 0 ]]; then
-        info "Sistem paketleri hazır (curl, tar, tesseract + Türkçe dil paketi)."
+    if [[ $need_curl -eq 0 && $need_tar -eq 0 && $need_tess -eq 0 && $need_tur -eq 0 && $need_eng -eq 0 \
+          && $need_ara -eq 0 ]]; then
+        info "Sistem paketleri hazır (curl, tar, tesseract + Türkçe, İngilizce, Arapça dil paketleri)."
         return 0
     fi
 
@@ -218,6 +224,8 @@ install_system_reqs() {
             [[ $need_tar -eq 1 ]] && pkgs+=(tar)
             [[ $need_tess -eq 1 ]] && pkgs+=(tesseract-ocr)
             [[ $need_tur -eq 1 ]] && pkgs+=(tesseract-ocr-tur)
+            [[ $need_eng -eq 1 ]] && pkgs+=(tesseract-ocr-eng)
+            [[ $need_ara -eq 1 ]] && pkgs+=(tesseract-ocr-ara)
             step "Sistem gereksinimleri kuruluyor (apt: ${pkgs[*]})"
             run_root apt-get update -qq
             run_root apt-get install -y "${pkgs[@]}"
@@ -227,6 +235,8 @@ install_system_reqs() {
             [[ $need_tar -eq 1 ]] && pkgs+=(tar)
             [[ $need_tess -eq 1 ]] && pkgs+=(tesseract)
             [[ $need_tur -eq 1 ]] && pkgs+=(tesseract-langpack-tur)
+            [[ $need_eng -eq 1 ]] && pkgs+=(tesseract-langpack-eng)
+            [[ $need_ara -eq 1 ]] && pkgs+=(tesseract-langpack-ara)
             step "Sistem gereksinimleri kuruluyor (dnf: ${pkgs[*]})"
             run_root dnf install -y "${pkgs[@]}"
             ;;
@@ -235,6 +245,8 @@ install_system_reqs() {
             [[ $need_tar -eq 1 ]] && pkgs+=(tar)
             [[ $need_tess -eq 1 ]] && pkgs+=(tesseract)
             [[ $need_tur -eq 1 ]] && pkgs+=(tesseract-data-tur)
+            [[ $need_eng -eq 1 ]] && pkgs+=(tesseract-data-eng)
+            [[ $need_ara -eq 1 ]] && pkgs+=(tesseract-data-ara)
             step "Sistem gereksinimleri kuruluyor (pacman: ${pkgs[*]})"
             run_root pacman -Sy --noconfirm --needed "${pkgs[@]}"
             ;;
@@ -243,6 +255,8 @@ install_system_reqs() {
             [[ $need_tar -eq 1 ]] && pkgs+=(tar)
             [[ $need_tess -eq 1 ]] && pkgs+=(tesseract-ocr)
             [[ $need_tur -eq 1 ]] && pkgs+=(tesseract-ocr-traineddata-turkish)
+            [[ $need_eng -eq 1 ]] && pkgs+=(tesseract-ocr-traineddata-english)
+            [[ $need_ara -eq 1 ]] && pkgs+=(tesseract-ocr-traineddata-arabic)
             step "Sistem gereksinimleri kuruluyor (zypper: ${pkgs[*]})"
             run_root zypper --non-interactive install "${pkgs[@]}"
             ;;
@@ -253,6 +267,7 @@ install_system_reqs() {
 
     command -v tesseract >/dev/null 2>&1 || die "tesseract kurulumundan sonra komut bulunamadı"
     has_tesseract_tur || warn "tesseract Türkçe dil paketi (tur) doğrulanamadı; gerekirse tesseract-ocr-tur paketini kontrol edin."
+    has_tesseract_lang ara || warn "tesseract Arapça dil paketi (ara) doğrulanamadı; Arapça satırlar zayıf konumlanabilir."
 }
 
 ensure_uv() {
